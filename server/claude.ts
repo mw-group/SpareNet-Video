@@ -4,9 +4,10 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import type { Adapter, Ask, Made } from './adapters.ts';
-import type { Plan, PlanInput, Planner, Relook, See } from './engine.ts';
+import type { Plan, PlanInput, Planner, Relook, Retake, See, Take } from './engine.ts';
 import { Declined, background } from './background.ts';
 import type { Spend } from './spend.ts';
+import { ANGLES, CUTS, HANDBOOK, MOVES, PURPOSES, SIZES } from './craft.ts';
 
 export interface ClaudeOptions { keyFile: string; spend: Spend; model?: string; credits?: number }
 
@@ -28,7 +29,8 @@ export const SCRIPT_SCHEMA = object({
   characters: list(object({ id: text, name: text, look: text, voice: text })),
   scenes: list(object({ id: text, name: text, look: text })),
   shots: list(object({
-    id: text, seconds: { type: 'integer' }, scene: text, characters: list(text), picture: text, camera: text,
+    id: text, seconds: { type: 'integer' }, scene: text, characters: list(text), picture: text,
+    size: { type: 'string', enum: SIZES }, angle: { type: 'string', enum: ANGLES }, move: { type: 'string', enum: MOVES }, cut: { type: 'string', enum: CUTS }, purpose: { type: 'string', enum: PURPOSES }, why: text, camera: text,
     lines: list(object({ who: text, text: text })), sound: text, caption: text,
   })),
 });
@@ -45,12 +47,15 @@ Rules:
 - Every shot is 5 to 10 seconds long, in whole seconds, and the lengths add up to the film's length as nearly as these limits allow. A film shorter than 10 seconds is a single shot.
 - Use as few characters and places as the idea needs. A character or place that appears in no shot must not be listed.
 - "scene" is the id of the shot's place; "characters" lists the ids of everyone visible in the shot.
-- "picture" says what is seen and what happens during the shot, in one or two sentences, naming characters by their names. "camera" is the framing and movement, for example "wide shot, slow push in".
+- "picture" says what is seen and what happens during the shot, in one or two sentences, naming characters by their names.
 - "lines" are the words spoken in the shot, with "who" a character id. Keep them short enough to be said within the shot; a shot may have none. A narrator is a character too if one is needed.
 - "sound" describes ambience and effects in a few words. "caption" is on-screen text for the shot, usually empty.
 - "voice" describes how a character sounds, in a few words.
 - Write "look", "picture", "camera", "sound" and "voice" in English, because the picture models follow English best. Write "title", names, "lines" and "caption" in the language of the idea.
-- Follow the requested style in the looks you describe. If a change is asked for, apply it and keep everything else that worked.`;
+- Follow the requested style in the looks you describe. If a change is asked for, apply it and keep everything else that worked.
+- The idea may come with notes on who the film is for, the feeling it should leave, the lead and what the lead wants, the ending, and pictures that must appear. Treat them as the maker's wishes and build the film around them.
+
+${HANDBOOK}`;
 
 export function claudeText(options: ClaudeOptions): Adapter {
   const model = options.model ?? 'claude-opus-5-6';
@@ -121,6 +126,8 @@ How to choose:
 - Never pick "final"; it is made again from the clips by the person.
 - Only use keys from the list you were given. A node that was never made cannot be changed; say so instead.
 - If the message is a question, answer it in the reply and return no actions. If it is unclear which character, place or shot is meant, ask in the reply and return no actions.
+
+Turning a feeling into a change. The person is usually not a film person and says things like "it is flat", "too fast", "I do not feel anything at the end". Work out what a director would change and put exactly that into the note, in the terms of the script: each shot has "size" (wide, full, medium, close, detail), "angle" (eye, low, high, top, shoulder), "move" (still, push, pull, pan, follow, orbit, handheld), "cut" (cut, fade), "seconds", "picture", "lines" and "sound". For example: flat or boring means more contrast between shot sizes, a close shot at the strongest moment, a moving camera where everything stands still; too fast means longer shots or one shot fewer; too slow means shorter shots or a shot removed; no feeling means a close shot held longer on the face, fewer words, quieter sound; confusing means a wide shot first in each place and the figures kept on their sides; a weak ending means a last shot that pulls back or holds. These are changes of the script, so use "script" for them, name the shots, and say in the reply in plain words what you would change and why, so that the person learns from it.
 
 For each action write "note": the change as one or two plain sentences in English for the model that will make the node again, saying exactly what should be different and what should stay.
 Write "reply" in the language of the person's message, in one to three sentences: what will be made again and what will be marked out of date as a result. Do not mention keys or internal words; use the names of characters, places and shot numbers.`;
@@ -252,6 +259,58 @@ export function claudeSee(options: ClaudeOptions): See {
       cost = ((u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)) * answered.input + (u.output_tokens ?? 0) * answered.output;
       if (message.stop_reason !== 'end_turn') throw new Error('no usable answer: ' + message.stop_reason);
       return (message.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('').trim();
+    } finally {
+      await book(cost);
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Other ways to film one shot, for a maker who does not know the trade to choose from.
+
+const TAKE_SCHEMA = object({ takes: list(object({ size: { type: 'string', enum: SIZES }, angle: { type: 'string', enum: ANGLES }, move: { type: 'string', enum: MOVES }, camera: text, why: text })) });
+
+const TAKE_SYSTEM = `You are the director of a short film that is produced shot by shot by picture and video models. The maker of the film is not a film person and wants to see other ways one shot could be filmed. You are given the film, its whole script and the id of the shot.
+
+Propose exactly three ways to film that shot that differ clearly from how it is planned now and from each other, each one a sound choice for what the shot has to do in the film and for the shots before and after it. What happens in the shot, who is in it, the place and the words spoken stay as they are: only framing, angle and camera movement change.
+
+${HANDBOOK}
+
+For each way give "size", "angle" and "move" from the values above, "camera" with any further detail in English (it may be empty), and "why": one or two short sentences in the language of the film's idea, in plain words without trade terms, saying what the viewer will feel or notice with this way of filming. Do not write a "cut", "purpose" or anything else.`;
+
+export function claudeRetake(options: ClaudeOptions): Retake {
+  const model = options.model ?? 'claude-opus-5-6';
+  const price = PRICES[model];
+  if (!price) throw new Error(`no price is listed for the text model ${model}`);
+  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
+  let client: any = null;
+  return async (input) => {
+    if (!client) {
+      const { default: Anthropic } = await import('@anthropic-ai/sdk');
+      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+    }
+    const user = `The film: ${JSON.stringify(input.project)}\n\nScript:\n${JSON.stringify(input.script)}\n\nThe shot to film another way: ${input.shot}`;
+    const maxTokens = 3000;
+    const ceiling = Math.ceil(((TAKE_SYSTEM.length + user.length) / 2) * price.input + maxTokens * price.output);
+    const book = await options.spend.reserve('retake', model, ceiling);
+    let cost = ceiling;
+    try {
+      const message = await client.beta.messages.stream({
+        model,
+        max_tokens: maxTokens,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        thinking: { type: 'adaptive' },
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: TAKE_SCHEMA } },
+        system: TAKE_SYSTEM,
+        messages: [{ role: 'user', content: user }],
+      }).finalMessage();
+      const u = message.usage as Record<string, number | null | undefined>;
+      const answered = PRICES[message.model] ?? price;
+      cost = ((u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)) * answered.input + (u.output_tokens ?? 0) * answered.output;
+      if (message.stop_reason !== 'end_turn') throw new Error('no usable answer: ' + message.stop_reason);
+      const reply = (message.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
+      return (JSON.parse(reply) as { takes: Take[] }).takes;
     } finally {
       await book(cost);
     }

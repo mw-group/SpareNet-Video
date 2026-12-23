@@ -3,6 +3,7 @@
 // This file has no Node imports.
 
 import type { Ask, Capability, Ref } from './adapters.ts';
+import { cameraWords, craftOk } from './craft.ts';
 
 export const STEPS = ['script', 'characters', 'scenes', 'storyboard', 'videos', 'sound', 'final'] as const;
 export type Step = (typeof STEPS)[number];
@@ -18,6 +19,8 @@ export interface Script {
     characters: string[];
     picture: string;
     camera: string;
+    /** The director's choices for the shot (see craft.ts). Scripts written before these existed have none. */
+    size?: string; angle?: string; move?: string; cut?: string; purpose?: string; why?: string;
     lines: { who: string; text: string }[];
     sound: string;
     caption: string;
@@ -49,6 +52,7 @@ export function checkScript(value: unknown): string | null {
     if (!scenes.has(k.scene)) return 'shot in unknown scene';
     if (!Array.isArray(k.characters) || k.characters.some((c) => !chars.has(c))) return 'shot with unknown character';
     if (!Array.isArray(k.lines) || k.lines.some((l) => !text(l.text))) return 'bad lines';
+    if (!craftOk(k)) return 'bad shot plan';
   }
   return null;
 }
@@ -173,19 +177,19 @@ export function buildAsk(key: string, kind: string, project: Project, script: Sc
       ...(people[0] ? [{ key: `char:${people[0]}:turn`, label: `the character "${name(people[0])}" from three sides` }] : []),
     ];
     const r = refs(wanted, up, limits.refs);
-    return { ...base, prompt: `${style} ${named(r)} The opening frame of one film shot, as a single full-frame picture of one moment: no panels, no split screen, no sequence of poses, no text or lettering. What happens in the shot: ${shot.picture} Show only how the shot begins. Camera: ${shot.camera}. Keep every character and the place exactly as in the pictures.${extra}`, refs: r };
+    return { ...base, prompt: `${style} ${named(r)} The opening frame of one film shot, as a single full-frame picture of one moment: no panels, no split screen, no sequence of poses, no text or lettering. What happens in the shot: ${shot.picture} Show only how the shot begins. Camera: ${cameraWords(shot, false)}. Keep every character and the place exactly as in the pictures.${extra}`, refs: r };
   }
   if (kind === 'shot' && shot) {
     const r = refs([{ key: `shot:${shot.id}:board`, label: 'the opening frame of the shot; keep its characters, place and drawing style' }], up, limits.refs);
     const said = shot.lines.map((l) => `${script.characters.find((c) => c.id === l.who)?.name ?? l.who}: ${l.text}`).join(' ');
-    return { ...base, seconds: Math.min(shot.seconds, limits.seconds), prompt: `${style} ${named(r)} Animate it as one continuous take: ${shot.picture} Camera: ${shot.camera}. No subtitles, captions or other text on screen.${said ? ` Spoken: ${said}` : ' Nobody speaks.'}${shot.sound ? ` Sound: ${shot.sound}.` : ''}${extra}`, refs: r };
+    return { ...base, seconds: Math.min(shot.seconds, limits.seconds), prompt: `${style} ${named(r)} Animate it as one continuous take: ${shot.picture} Camera: ${cameraWords(shot)}. No subtitles, captions or other text on screen.${said ? ` Spoken: ${said}` : ' Nobody speaks.'}${shot.sound ? ` Sound: ${shot.sound}.` : ''}${extra}`, refs: r };
   }
   if (kind === 'music') {
     const seconds = script.shots.reduce((n, k) => n + k.seconds, 0);
     return { ...base, seconds, prompt: `Background music for a ${seconds} second film: ${project.idea}. ${style}${extra}`, refs: [] };
   }
   if (kind === 'final') {
-    const cuts = script.shots.map((k) => ({ shot: k.id, seconds: k.seconds, file: up.get(`shot:${k.id}:video`)?.file ?? null, caption: k.caption }));
+    const cuts = script.shots.map((k) => ({ shot: k.id, seconds: k.seconds, file: up.get(`shot:${k.id}:video`)?.file ?? null, caption: k.caption, ...(k.cut === 'fade' ? { fade: true } : {}) }));
     return { ...base, prompt: 'Join the shots in order, lay the music under them.', refs: [], input: { cuts, music: up.get('music')?.file ?? null } };
   }
   throw new Error('unknown node ' + key);

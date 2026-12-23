@@ -989,3 +989,45 @@ test('the credits page shows where credits went, and a settled picture can be us
   const node = (await s.call('GET', '/api/projects/' + mine)).data.nodes.find((n: any) => n.kind === 'character_design');
   assert.equal((await s.call('POST', `/api/nodes/${node.id}/own`, { from: design.id })).status, 404);
 });
+
+test('a script is planned like a director would, checked against the rules of the trade, and a shot can be filmed another way', async () => {
+  const { review, cameraWords, craftOk } = await import('./craft.ts');
+  const shot = (id: string, more: Record<string, unknown> = {}) => ({ id, seconds: 5, scene: 's1', characters: ['c1'], lines: [], size: 'medium', angle: 'eye', move: 'still', cut: 'cut', ...more }) as any;
+  // A place is opened wide; three of a size in a row and a repeat of the same frame are named, each with a way out.
+  assert.deepEqual(review({ shots: [shot('k1')] }).map((f) => [f.code, f.fix?.value]), [['no_place', 'wide']]);
+  const flat = review({ shots: [shot('k1', { size: 'wide' }), shot('k2'), shot('k3'), shot('k4'), shot('k5', { size: 'close', move: 'push' })] });
+  assert.deepEqual(flat.map((f) => [f.code, f.shot]), [['jump', 'k3'], ['same_size', 'k4']]);
+  assert.deepEqual(flat[1].fix, { shot: 'k4', field: 'size', value: 'close' });
+  assert.deepEqual(review({ shots: [shot('k1', { size: 'wide' }), shot('k2', { cut: 'fade', size: 'close' })] }).map((f) => f.code), ['fade_inside']);
+  assert.ok(review({ shots: [shot('k1', { size: 'wide' }), shot('k2'), shot('k3', { size: 'full' }), shot('k4')] }).some((f) => f.code === 'all_still'));
+  assert.ok(review({ shots: [shot('k1', { size: 'wide', lines: [{ text: 'あ'.repeat(30) }] })] }).some((f) => f.code === 'talk_long'));
+  assert.ok(review({ shots: [shot('k1', { size: 'wide' })] }, 60).some((f) => f.code === 'length_off'));
+  // A script from before the fields existed is not judged on them.
+  assert.deepEqual(review({ shots: [{ id: 'k1', seconds: 5, scene: 's1', characters: [], lines: [] }, { id: 'k2', seconds: 5, scene: 's1', characters: [], lines: [] }] }), []);
+  assert.equal(cameraWords({ size: 'close', angle: 'low', move: 'push', camera: 'rain on the lens' }), 'close-up of the face, from a low angle looking up, the camera slowly pushes in, rain on the lens');
+  assert.equal(cameraWords({ camera: 'wide, still' }), 'wide, still');
+  assert.equal(craftOk({ size: 'huge' }), false);
+
+  const asked: string[] = [];
+  const s = setup({}, { retake: async (input) => { asked.push(input.shot); return [{ size: 'close', angle: 'low', move: 'push', camera: 'x', why: 'nearer' }, { size: 'nonsense', angle: 'eye', move: 'still', camera: '', why: '' } as any]; } });
+  await s.signIn('a@dev.local', 5000);
+  const id = await drive(s, 'characters');
+  const v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.ok(Array.isArray(v.advice));
+  const script = v.nodes.find((n: any) => n.key === 'script');
+  assert.ok(script.version.data.shots.every((k: any) => k.size && k.why));
+  // The choices reach the picture model in words.
+  const board = v.nodes.find((n: any) => n.key === 'shot:k1:board');
+  const out = await s.call('POST', `/api/nodes/${board.id}/retakes`);
+  assert.deepEqual(out.data.takes, [{ size: 'close', angle: 'low', move: 'push', camera: 'x', why: 'nearer' }]);
+  assert.deepEqual(asked, ['k1']);
+  assert.equal((await s.call('POST', `/api/nodes/${script.id}/retakes`)).status, 404);
+  // A value the program does not know never gets into a script.
+  const bad = structuredClone(script.version.data);
+  bad.shots[0].size = 'gigantic';
+  assert.equal((await s.call('POST', `/api/nodes/${script.id}/script`, { script: bad, confirm: true })).status, 400);
+  // A fade goes on to the cut of the film.
+  const { buildAsk } = await import('./steps.ts');
+  const final = buildAsk('final', 'final', { idea: '', style: '', aspect: '16:9', seconds: 10 }, script.version.data, new Map(), { refs: 0, seconds: 0 });
+  assert.deepEqual((final.input as any).cuts.map((c: any) => !!c.fade), script.version.data.shots.map((_: any, i: number) => i === 0));
+});

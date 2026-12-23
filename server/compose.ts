@@ -16,6 +16,9 @@ export interface ComposeOptions {
   ffprobe?: string;
 }
 
+/** Seconds a fade into or out of black takes. */
+const FADE = 0.4;
+
 const run = (program: string, args: string[]) => new Promise<string>((resolve, reject) => {
   execFile(program, args, { maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => (error ? reject(new Error(`${program}: ${String(stderr).trim().split('\n').slice(-3).join(' | ')}`)) : resolve(String(stdout))));
 });
@@ -25,7 +28,7 @@ export function ffmpegCompose(options: ComposeOptions): Adapter {
   const ffprobe = options.ffprobe ?? 'ffprobe';
 
   const work = async (ask: Ask): Promise<Made> => {
-    const input = ask.input as { cuts: { shot: string; seconds: number; file: string | null }[]; music: string | null };
+    const input = ask.input as { cuts: { shot: string; seconds: number; file: string | null; fade?: boolean }[]; music: string | null };
     const dir = await mkdtemp(join(tmpdir(), 'video-cut-'));
     try {
       const clips: { path: string; sound: boolean; seconds: number }[] = [];
@@ -49,9 +52,13 @@ export function ffmpegCompose(options: ComposeOptions): Adapter {
       if (hasMusic) args.push('-stream_loop', '-1', '-i', join(dir, 'music'));
       const parts: string[] = [];
       clips.forEach((c, i) => {
-        parts.push(`[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p[v${i}]`);
+        // A shot marked to fade comes up out of black, and the one before it goes down into black.
+        const into = input.cuts[i]?.fade ? `,fade=t=in:st=0:d=${FADE}` : '';
+        const outOf = input.cuts[i + 1]?.fade && c.seconds > FADE * 2 ? `,fade=t=out:st=${(c.seconds - FADE).toFixed(3)}:d=${FADE}` : '';
+        const quiet = (input.cuts[i]?.fade ? `,afade=t=in:st=0:d=${FADE}` : '') + (outOf ? `,afade=t=out:st=${(c.seconds - FADE).toFixed(3)}:d=${FADE}` : '');
+        parts.push(`[${i}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p${into}${outOf}[v${i}]`);
         // A silent clip gets silence of its own length, so that sound and picture stay in step after the join.
-        parts.push(c.sound ? `[${i}:a]aresample=48000,aformat=channel_layouts=stereo[a${i}]` : `anullsrc=r=48000:cl=stereo,atrim=0:${c.seconds.toFixed(3)}[a${i}]`);
+        parts.push(c.sound ? `[${i}:a]aresample=48000,aformat=channel_layouts=stereo${quiet}[a${i}]` : `anullsrc=r=48000:cl=stereo,atrim=0:${c.seconds.toFixed(3)}[a${i}]`);
       });
       parts.push(clips.map((_, i) => `[v${i}][a${i}]`).join('') + `concat=n=${clips.length}:v=1:a=1[v][voice]`);
       if (hasMusic) parts.push(`[${clips.length}:a]aresample=48000,volume=0.25[bed];[voice][bed]amix=inputs=2:duration=first:dropout_transition=0[a]`);

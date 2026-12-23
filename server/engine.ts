@@ -7,6 +7,7 @@ import type { Adapters, Ask, Made, MadeFile, Ref } from './adapters.ts';
 import type { Db } from './db.ts';
 import { balanceOf, charge, hold, release, type Balance } from './ledger.ts';
 import { CAPABILITY, SCRIPT_KEY, STEPS, buildAsk, checkScript, expand, type Project, type Script, type Step, type Upstream } from './steps.ts';
+import { craftOk, review } from './craft.ts';
 
 export interface Files {
   put(file: MadeFile): Promise<string>;
@@ -24,6 +25,8 @@ export interface Env {
   relook?: Relook;
   /** Writes the look of a character or place from a picture the user supplied. */
   see?: See;
+  /** Proposes other ways to film one shot. Without it the pages do not offer them. */
+  retake?: Retake;
   now?: () => Date;
   /** How often one job may be handed to a model before it counts as failed. */
   maxTries?: number;
@@ -40,6 +43,9 @@ export interface PlanInput {
 /** What the planner proposes. `note` is the change in words the picture or text model will be given. */
 export interface Plan { reply: string; actions: { key: string; note: string }[] }
 export type Planner = (input: PlanInput) => Promise<Plan>;
+/** Another way to film a shot: the director's choices, further camera words, and the reason in plain words. */
+export interface Take { size: string; angle: string; move: string; camera: string; why: string }
+export type Retake = (input: { project: Project & { title: string }; script: Script; shot: string }) => Promise<Take[]>;
 export type See = (input: { what: 'character' | 'place'; name: string; look: string; picture: { mime: string; bytes: Uint8Array } }) => Promise<string>;
 export type Relook = (input: { what: 'character' | 'place'; name: string; look: string; change: string }) => Promise<string>;
 
@@ -87,7 +93,7 @@ export async function createProject(env: Env, user: string, input: { idea?: unkn
   const style = typeof input.style === 'string' ? input.style.trim().slice(0, 200) : '';
   const aspect = typeof input.aspect === 'string' && ASPECTS.includes(input.aspect) ? input.aspect : '16:9';
   const seconds = Number(input.seconds ?? 30);
-  if (idea.length < 2 || idea.length > 1000) throw new Problem('bad_idea');
+  if (idea.length < 2 || idea.length > 2000) throw new Problem('bad_idea');
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
   const project = id();
   await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, idea.slice(0, 40), idea, style || 'animation', aspect, seconds, at(env));
@@ -828,7 +834,10 @@ export async function view(env: Env, user: string, projectId: string) {
   const balance: Balance = await balanceOf(env.db, user);
   const stale = out.filter((n) => n.status === 'stale' && n.version);
   const refresh = { count: stale.length, cost: stale.reduce((s, n) => s + (n.price ?? 0), 0), running: await autoLeft(env, projectId) };
-  return { refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance };
+  // What a director's assistant would point out in the script as it stands.
+  const script = await scriptOf(env, projectId);
+  const advice = script ? review(script, project.seconds) : [];
+  return { refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {
@@ -1116,4 +1125,24 @@ export async function removeNode(env: Env, user: string, nodeId: string): Promis
   // Whatever was made from it is now made from less.
   for (const u of users) await touch(env, u);
   await settle(env, project.id);
+}
+
+/**
+ * Other ways to film one shot, for the user to choose from. Nothing changes until one is written into the
+ * script by the user. Only choices the program knows are passed on.
+ */
+export async function retakes(env: Env, user: string, nodeId: string): Promise<{ takes: Take[] }> {
+  if (!env.retake) throw new Problem('no_planner', 501);
+  const { node, project } = await nodeOf(env, user, nodeId);
+  const script = await scriptOf(env, project.id);
+  const id = node.key.split(':')[1];
+  if (!script || (node.kind !== 'board' && node.kind !== 'shot') || !script.shots.some((k) => k.id === id)) throw new Problem('not_found', 404);
+  let takes: Take[];
+  try {
+    takes = await env.retake({ project: { title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, script, shot: id });
+  } catch (e) {
+    throw new Problem((e instanceof Error ? e.message : '') === 'spend_limit' ? 'spend_limit' : 'retake_failed', 502);
+  }
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  return { takes: (Array.isArray(takes) ? takes : []).filter((t) => t && craftOk(t) && t.size && t.angle && t.move).slice(0, 3).map((t) => ({ size: t.size, angle: t.angle, move: t.move, camera: text(t.camera, 300), why: text(t.why, 300) })) };
 }

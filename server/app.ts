@@ -6,7 +6,7 @@ import type { Db } from './db.ts';
 import { admin } from './admin.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
-import { ASPECTS, Problem, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -91,7 +91,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return new Response(f.bytes as BodyInit, { headers });
   }
 
-  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS, chat: !!deps.planner });
+  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS, chat: !!deps.planner, retake: !!deps.retake });
 
   if (post && path === '/api/session') {
     const b = await body();
@@ -188,6 +188,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return json({ ok: true });
   }
 
+  if (post && (m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/retakes$/))) return json(await retakes(deps, user.id, m[1]));
   if ((m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/(run|confirm|use|script|versions|own)$/))) {
     const [, node, what] = m;
     if (get && what === 'versions') return json({ versions: await versionsOf(deps, user.id, node) });
