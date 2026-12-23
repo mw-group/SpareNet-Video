@@ -5,6 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { supabaseAccounts } from './accounts.ts';
 import { fakeAdapters, type Ask, type FakeOptions } from './adapters.ts';
+import { background, Declined } from './background.ts';
+import { comfyVideo, framesFor, graphFor, sizeFor } from './comfy.ts';
+import { pictureSize } from './openai.ts';
+import { OverLimit, spendGuard } from './spend.ts';
 import { handle, type Deps } from './app.ts';
 import { tick } from './engine.ts';
 import { localFiles } from './files.ts';
@@ -283,4 +287,96 @@ test('the account check reads the name from the profile and turns a suspended ac
   assert.equal(await supabaseAccounts('https://acc', 'k', service([{ display_name: 'X', banned_at: '2026-01-01' }]))('t1'), null);
   assert.equal(await supabaseAccounts('https://acc', 'k', service([], false))('t1'), null);
   assert.equal(await supabaseAccounts('https://acc', 'k', service([]))(''), null);
+});
+
+test('a model that cannot take the job counts as a try, and the credits come back in the end', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 100);
+  s.deps.adapters.text = { ...s.deps.adapters.text, submit: async () => { throw new Error('server is off'); } };
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  await s.call('POST', `/api/projects/${id}/run-step`, { step: 'script' });
+  await s.work();
+  const v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.equal(v.nodes[0].status, 'failed');
+  assert.match(v.nodes[0].error, /server is off/);
+  assert.deepEqual(v.balance, { balance: 100, held: 0, free: 100 });
+});
+
+test('a stored clip can be fetched in parts', async () => {
+  const s = setup();
+  const url = await s.deps.files.put({ mime: 'video/mp4', encoding: 'base64', body: btoa('0123456789') });
+  const part = await handle(new Request('http://x' + url, { headers: { range: 'bytes=2-5' } }), s.deps);
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), 'bytes 2-5/10');
+  assert.equal(await part.text(), '2345');
+  assert.equal(await (await handle(new Request('http://x' + url, { headers: { range: 'bytes=-3' } }), s.deps)).text(), '789');
+  assert.equal((await handle(new Request('http://x' + url, { headers: { range: 'bytes=20-' } }), s.deps)).status, 416);
+  assert.equal(await (await handle(new Request('http://x' + url), s.deps)).text(), '0123456789');
+});
+
+test('our own spending stops at the limit, also for calls made at the same time', async () => {
+  const s = setup();
+  const spend = spendGuard(s.db, 1000);
+  const a = await spend.reserve('script', 'm', 600);
+  await assert.rejects(spend.reserve('script', 'm', 600), OverLimit);
+  await a(100);
+  assert.equal(await spend.spent(), 100);
+  const b = await spend.reserve('board', 'm', 600);
+  await b(600);
+  await assert.rejects(spend.reserve('board', 'm', 400), OverLimit);
+  assert.equal(await spend.spent(), 700);
+});
+
+test('a one-call model behind the ask-again shape: done, refused, and lost after a restart', async () => {
+  const b = background('t', async (ask) => { if (ask.prompt === 'no') throw new Declined('not allowed'); if (ask.prompt === 'over') throw new OverLimit(); return { data: 1 }; });
+  const ask = (prompt: string): Ask => ({ capability: 'text', task: 'script', prompt, refs: [] });
+  const ok = await b.submit(ask('yes'));
+  const no = await b.submit(ask('no'));
+  const over = await b.submit(ask('over'));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(await b.poll(ok), { state: 'done', made: { data: 1 } });
+  assert.deepEqual(await b.poll(no), { state: 'failed', error: 'not allowed', refused: true });
+  assert.equal((await b.poll(over) as any).refused, true);
+  assert.deepEqual(await b.poll(ok), { state: 'failed', error: 'lost' });
+});
+
+test('the video server gets pictures, a graph on the 17k+5 frame grid, and gives the clip back', async () => {
+  assert.equal(framesFor(5), 124);
+  assert.equal(framesFor(10), 243);
+  assert.equal((framesFor(7.3) - 5) % 17, 0);
+  assert.deepEqual(sizeFor('16:9', 0.4), { width: 832, height: 480 });
+  assert.deepEqual(sizeFor('9:16', 0.4), { width: 480, height: 832 });
+  assert.equal(pictureSize('16:9'), '1280x720');
+
+  const calls: string[] = [];
+  const history: Record<string, unknown> = {};
+  const fetcher = (async (input: any, init?: any) => {
+    const url = String(input);
+    calls.push(`${init?.method ?? 'GET'} ${url.replace('http://v', '')}`);
+    if (url.endsWith('/upload/image')) return Response.json({ name: 'up.png', subfolder: '' });
+    if (url.endsWith('/prompt')) {
+      const g = JSON.parse(init.body).prompt;
+      assert.deepEqual(g.cond.inputs['ref_images.ref_image_0'], ['ref0', 0]);
+      assert.equal(g.cond.inputs['ref_images.ref_image_1'], undefined);
+      assert.equal(g.cond.inputs.length, 124);
+      assert.equal(g.ref0.inputs.image, 'up.png');
+      return Response.json({ prompt_id: 'p1' });
+    }
+    if (url.endsWith('/history/p1')) return Response.json(history);
+    if (url.endsWith('/queue')) return Response.json({ queue_running: [[0, 'p1']], queue_pending: [] });
+    if (url.includes('/view?')) return new Response(new Uint8Array([1, 2, 3]));
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+  const load = async (f: string) => (f === 'svg' ? { mime: 'image/svg+xml', bytes: new Uint8Array([60]) } : { mime: 'image/png', bytes: new Uint8Array([1]) });
+  const a = comfyVideo({ url: 'http://v/', load, fetcher });
+  const ask: Ask = { capability: 'video', task: 'shot', prompt: 'go', seconds: 5, aspect: '16:9', refs: [{ file: 'svg', label: 'a stand-in' }, { file: 'png', label: 'the first frame' }] };
+  assert.equal(a.price(ask), 70);
+  const ticket = await a.submit(ask);
+  assert.deepEqual(await a.poll(ticket), { state: 'running' });
+  history.p1 = { status: { status_str: 'success', completed: true }, outputs: { save: { images: [{ filename: 'x.mp4', subfolder: 'video', type: 'output' }], animated: [true] } } };
+  assert.deepEqual(await a.poll(ticket), { state: 'done', made: { file: { mime: 'video/mp4', encoding: 'base64', body: btoa('\x01\x02\x03') } } });
+  history.p1 = { status: { status_str: 'error', messages: [['execution_error', { exception_message: 'out of memory' }]] }, outputs: {} };
+  assert.deepEqual(await a.poll(ticket), { state: 'failed', error: 'out of memory' });
+  assert.equal(calls.filter((c) => c.startsWith('POST /upload/image')).length, 1);
+  assert.equal(graphFor({ ...ask, seconds: 12 }, [], { megapixels: 0.4, steps: 20, models: {} as any, seed: 1 }).cond.inputs.length, 294);
 });

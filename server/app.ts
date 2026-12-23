@@ -66,11 +66,20 @@ async function route(req: Request, deps: Deps): Promise<Response> {
 
   // Pictures and clips made locally. Addresses are unguessable; the files carry nothing but what was generated.
   if (get && (m = path.match(/^\/api\/files\/([0-9a-f-]{36})$/))) {
-    const f = await db.get<{ mime: string; encoding: string; body: string }>('select mime, encoding, body from video_files where id = ?', m[1]);
+    const f = await deps.files.get(path);
     if (!f) return json({ error: 'not_found' }, 404);
-    const bytes = f.encoding === 'base64' ? Uint8Array.from(atob(f.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(f.body);
     // A generated SVG must never be able to run script when opened on its own.
-    return new Response(bytes, { headers: { 'content-type': f.mime, 'cache-control': 'private, max-age=31536000, immutable', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' } });
+    const headers: Record<string, string> = { 'content-type': f.mime, 'cache-control': 'private, max-age=31536000, immutable', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff', 'accept-ranges': 'bytes' };
+    // Some browsers play a clip only when the server can hand out a part of it.
+    const range = (req.headers.get('range') ?? '').match(/^bytes=(\d*)-(\d*)$/);
+    if (range && (range[1] || range[2])) {
+      const size = f.bytes.length;
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start > end || start >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+      return new Response(f.bytes.subarray(start, end + 1) as BodyInit, { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}` } });
+    }
+    return new Response(f.bytes as BodyInit, { headers });
   }
 
   if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS });

@@ -12,5 +12,10 @@ export function localFiles(db: Db, now: () => Date = () => new Date()): Files {
       await db.run('insert into video_files (id, mime, encoding, body, created_at) values (?, ?, ?, ?, ?)', id, file.mime, file.encoding, file.body, now().toISOString());
       return '/api/files/' + id;
     },
+    async get(file: string) {
+      const f = await db.get<{ mime: string; encoding: string; body: string }>('select mime, encoding, body from video_files where id = ?', file.split('/').pop() ?? '');
+      if (!f) return null;
+      return { mime: f.mime, bytes: f.encoding === 'base64' ? Uint8Array.from(atob(f.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(f.body) };
+    },
   };
 }

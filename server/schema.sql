@@ -115,3 +115,12 @@ create table if not exists video_files (
   body text not null,
   created_at text not null
 );
+
+-- What the service itself paid the model companies, one row per call, in millionths of a US dollar.
+create table if not exists video_spend (
+  id integer primary key autoincrement,
+  at text not null,
+  what text not null,
+  model text not null,
+  micro integer not null
+);

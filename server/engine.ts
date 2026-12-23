@@ -8,7 +8,11 @@ import type { Db } from './db.ts';
 import { balanceOf, charge, hold, release, type Balance } from './ledger.ts';
 import { CAPABILITY, SCRIPT_KEY, STEPS, buildAsk, checkScript, expand, type Project, type Script, type Step, type Upstream } from './steps.ts';
 
-export interface Files { put(file: MadeFile): Promise<string> }
+export interface Files {
+  put(file: MadeFile): Promise<string>;
+  /** The stored file behind an address put() returned. Models that take reference pictures read them through this. */
+  get(file: string): Promise<{ mime: string; bytes: Uint8Array } | null>;
+}
 
 export interface Env {
   db: Db;
@@ -286,7 +290,20 @@ export async function tick(env: Env): Promise<number> {
     if (job.status === 'queued') {
       open += 1;
       if ((running.get(job.user_id) ?? 0) >= perUser) continue;
-      const ticket = await adapter.submit(ask);
+      let ticket: string;
+      try {
+        ticket = await adapter.submit(ask);
+      } catch (e) {
+        // The model could not even take the job (its server is off, a picture would not upload). That counts as a try.
+        await env.db.run(`update video_jobs set tries = tries + 1 where id = ?`, job.id);
+        if (job.tries + 1 >= maxTries) {
+          touched.add(node.project_id + '\n' + node.step);
+          await fail(env, job, node, (e instanceof Error ? e.message : String(e)).slice(0, 300));
+          await settle(env, node.project_id);
+          open -= 1;
+        }
+        continue;
+      }
       running.set(job.user_id, (running.get(job.user_id) ?? 0) + 1);
       await env.db.run(`update video_jobs set status = 'running', external_id = ?, tries = tries + 1 where id = ?`, ticket, job.id);
       await env.db.run(`update video_nodes set status = 'running' where id = ?`, node.id);

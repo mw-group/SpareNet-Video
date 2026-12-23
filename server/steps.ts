@@ -176,7 +176,7 @@ export function buildAsk(key: string, kind: string, project: Project, script: Sc
   if (kind === 'shot' && shot) {
     const r = refs([{ key: `shot:${shot.id}:board`, label: 'the first frame' }], up, limits.refs);
     const said = shot.lines.map((l) => `${script.characters.find((c) => c.id === l.who)?.name ?? l.who}: ${l.text}`).join(' ');
-    return { ...base, seconds: Math.min(shot.seconds, limits.seconds), prompt: `${style} ${named(r)} Animate it: ${shot.picture}. Camera: ${shot.camera}. ${said}${extra}`, refs: r };
+    return { ...base, seconds: Math.min(shot.seconds, limits.seconds), prompt: `${style} ${named(r)} Animate it: ${shot.picture}. Camera: ${shot.camera}.${said ? ` Spoken: ${said}` : ' Nobody speaks.'}${shot.sound ? ` Sound: ${shot.sound}.` : ''}${extra}`, refs: r };
   }
   if (kind === 'music') {
     const seconds = script.shots.reduce((n, k) => n + k.seconds, 0);
