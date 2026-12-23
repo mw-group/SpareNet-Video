@@ -6,8 +6,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { supabaseAccounts } from './accounts.ts';
 import { fakeAdapters } from './adapters.ts';
 import { handle, type Deps } from './app.ts';
+import { ACCOUNTS } from './config.ts';
 import { tick } from './engine.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
@@ -18,7 +20,7 @@ export async function devApi(file?: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = openLocal(path);
   // Three polls before a stand-in job is done, so that the page shows work in progress for a moment.
-  const deps: Deps = { db, adapters: fakeAdapters({ polls: 3 }), files: localFiles(db), devLogin: true };
+  const deps: Deps = { db, adapters: fakeAdapters({ polls: 3 }), files: localFiles(db), devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
   // The worker: one round of the job queue every half second, never two rounds at once.
   let busy = false;

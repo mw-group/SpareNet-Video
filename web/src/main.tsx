@@ -17,24 +17,52 @@ export function errorText(e: unknown, t: T, has: (k: string) => k is Key): strin
 
 function SignIn({ config, done }: { config: Config; done: () => void }) {
   const { t, has } = useT();
-  const [email, setEmail] = useState('me@dev.local');
+  const accounts = config.accounts;
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [devEmail, setDevEmail] = useState('me@dev.local');
   const [error, setError] = useState('');
-  const go = async () => {
-    try { await api('/session', { email }); done(); } catch (e) { setError(errorText(e, t, has)); }
+  const [busy, setBusy] = useState(false);
+
+  const run = async (work: () => Promise<string | void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { const problem = await work(); if (problem) setError(problem); else done(); } catch (e) { setError(errorText(e, t, has)); } finally { setBusy(false); }
   };
+
+  // The password goes straight from this page to the account system. Our own server only ever sees the
+  // short-lived token that comes back.
+  const withPassword = () => run(async () => {
+    if (!accounts) return;
+    if (!email.trim() || !password) return t('app.enterBoth');
+    const res = await fetch(`${accounts.url}/auth/v1/token?grant_type=password`, {
+      method: 'POST', headers: { apikey: accounts.key, 'content-type': 'application/json' }, body: JSON.stringify({ email: email.trim(), password }),
+    }).catch(() => null);
+    if (!res) return t('app.noAccountService');
+    if (!res.ok) return t('app.wrongSignIn');
+    const { access_token } = (await res.json()) as { access_token: string };
+    await api('/session', { token: access_token });
+  });
+
   return (
     <div className="mx-auto mt-24 w-full max-w-sm rounded-2xl border border-line bg-card p-6">
       <h1 className="mb-4 text-lg font-semibold">{t('app.signIn')}</h1>
-      {config.devLogin ? (
-        <form onSubmit={(e) => { e.preventDefault(); void go(); }} className="space-y-3">
-          <p className="text-sm text-dim">{t('app.devOnly')}</p>
-          <input className={inputClass} type="email" value={email} onChange={(e) => setEmail(e.target.value)} aria-label={t('app.email')} />
-          {error && <p className="text-sm text-err">{error}</p>}
-          <Button kind="primary" type="submit" className="w-full">{t('app.signIn')}</Button>
+      {accounts ? (
+        <form onSubmit={(e) => { e.preventDefault(); void withPassword(); }} className="space-y-3">
+          <p className="text-sm text-dim">{t('app.signInHint')}</p>
+          <input className={inputClass} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('app.email')} aria-label={t('app.email')} />
+          <input className={inputClass} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('app.password')} aria-label={t('app.password')} />
+          <Button kind="primary" type="submit" className="w-full" disabled={busy}>{t('app.signIn')}</Button>
         </form>
-      ) : (
-        // The shared account sign-in form goes here once it is connected (docs/开发清单.md, A3).
-        <p className="text-sm text-dim">{t('err.sign_in')}</p>
+      ) : !config.devLogin && <p className="text-sm text-dim">{t('err.no_accounts')}</p>}
+      {error && <p className="mt-3 text-sm text-err">{error}</p>}
+      {config.devLogin && (
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('/session', { email: devEmail }); }); }} className={'space-y-3 ' + (accounts ? 'mt-6 border-t border-line pt-5' : '')}>
+          <p className="text-sm text-dim">{t('app.devOnly')}</p>
+          <input className={inputClass} type="email" value={devEmail} onChange={(e) => setDevEmail(e.target.value)} aria-label={t('app.email')} />
+          <Button type="submit" className="w-full" disabled={busy}>{t('app.devTitle')}</Button>
+        </form>
       )}
     </div>
   );

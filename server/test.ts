@@ -3,6 +3,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { supabaseAccounts } from './accounts.ts';
 import { fakeAdapters, type Ask, type FakeOptions } from './adapters.ts';
 import { handle, type Deps } from './app.ts';
 import { tick } from './engine.ts';
@@ -243,4 +244,43 @@ test('no more than the allowed number of jobs of one user are with a model at on
   assert.deepEqual([await count('running'), await count('queued')], [2, 2]);
   await s.work();
   assert.equal(await count('done'), 1 + 6 + 4 + 4);
+});
+
+test('a shared account signs in with its token; a wrong token does not', async () => {
+  const who = { id: '11111111-1111-4111-8111-111111111111', email: 'a@dev.local', name: 'Aki' };
+  const s = setup({}, { accounts: { url: 'https://accounts.example', key: 'k' }, verifyAccount: async (token) => (token === 'good' ? who : null) });
+  assert.deepEqual((await s.call('GET', '/api/config')).data.accounts, { url: 'https://accounts.example', key: 'k' });
+  // The same address was used by a development sign-in before: that row must not block the real account.
+  await s.signIn('a@dev.local');
+  await s.call('DELETE', '/api/session');
+
+  assert.equal((await s.call('POST', '/api/session', { token: 'bad' })).status, 401);
+  assert.equal((await s.call('GET', '/api/me')).data.user, null);
+  assert.equal((await s.call('POST', '/api/session', { token: 'good' })).status, 200);
+  assert.deepEqual((await s.call('GET', '/api/me')).data.user, who);
+  // Signing in again keeps the same user and takes a changed name over.
+  who.name = 'Aki K';
+  await s.call('POST', '/api/session', { token: 'good' });
+  assert.equal((await s.call('GET', '/api/me')).data.user.name, 'Aki K');
+  assert.equal((await s.db.get<{ n: number }>("select count(*) n from video_users where id = ?", who.id))!.n, 1);
+
+  const none = setup();
+  assert.equal((await none.call('GET', '/api/config')).data.accounts, null);
+  assert.equal((await none.call('POST', '/api/session', { token: 'good' })).status, 501);
+});
+
+test('the account check reads the name from the profile and turns a suspended account away', async () => {
+  const seen: string[] = [];
+  const service = (profile: object[], ok = true) => (async (input: any, init?: any) => {
+    const url = String(input);
+    seen.push(url + ' ' + init.headers.authorization);
+    if (url.endsWith('/auth/v1/user')) return ok ? Response.json({ id: 'u1', email: 'a@x.jp', user_metadata: { name: 'Meta' } }) : new Response('{}', { status: 401 });
+    return Response.json(profile);
+  }) as typeof fetch;
+  assert.deepEqual(await supabaseAccounts('https://acc', 'k', service([{ display_name: 'Shown', banned_at: null }]))('t1'), { id: 'u1', email: 'a@x.jp', name: 'Shown' });
+  assert.equal(seen[0], 'https://acc/auth/v1/user Bearer t1');
+  assert.deepEqual(await supabaseAccounts('https://acc', 'k', service([]))('t1'), { id: 'u1', email: 'a@x.jp', name: 'Meta' });
+  assert.equal(await supabaseAccounts('https://acc', 'k', service([{ display_name: 'X', banned_at: '2026-01-01' }]))('t1'), null);
+  assert.equal(await supabaseAccounts('https://acc', 'k', service([], false))('t1'), null);
+  assert.equal(await supabaseAccounts('https://acc', 'k', service([]))(''), null);
 });
