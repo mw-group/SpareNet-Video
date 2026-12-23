@@ -171,12 +171,12 @@ export function buildAsk(key: string, kind: string, project: Project, script: Sc
       ...(people[0] ? [{ key: `char:${people[0]}:turn`, label: `the character "${name(people[0])}" from three sides` }] : []),
     ];
     const r = refs(wanted, up, limits.refs);
-    return { ...base, prompt: `${style} ${named(r)} One film frame: ${shot.picture}. Camera: ${shot.camera}. Keep every character and the place exactly as in the pictures.${extra}`, refs: r };
+    return { ...base, prompt: `${style} ${named(r)} The opening frame of one film shot, as a single full-frame picture of one moment: no panels, no split screen, no sequence of poses, no text or lettering. What happens in the shot: ${shot.picture} Show only how the shot begins. Camera: ${shot.camera}. Keep every character and the place exactly as in the pictures.${extra}`, refs: r };
   }
   if (kind === 'shot' && shot) {
-    const r = refs([{ key: `shot:${shot.id}:board`, label: 'the first frame' }], up, limits.refs);
+    const r = refs([{ key: `shot:${shot.id}:board`, label: 'the opening frame of the shot; keep its characters, place and drawing style' }], up, limits.refs);
     const said = shot.lines.map((l) => `${script.characters.find((c) => c.id === l.who)?.name ?? l.who}: ${l.text}`).join(' ');
-    return { ...base, seconds: Math.min(shot.seconds, limits.seconds), prompt: `${style} ${named(r)} Animate it: ${shot.picture}. Camera: ${shot.camera}.${said ? ` Spoken: ${said}` : ' Nobody speaks.'}${shot.sound ? ` Sound: ${shot.sound}.` : ''}${extra}`, refs: r };
+    return { ...base, seconds: Math.min(shot.seconds, limits.seconds), prompt: `${style} ${named(r)} Animate it as one continuous take: ${shot.picture} Camera: ${shot.camera}. No subtitles, captions or other text on screen.${said ? ` Spoken: ${said}` : ' Nobody speaks.'}${shot.sound ? ` Sound: ${shot.sound}.` : ''}${extra}`, refs: r };
   }
   if (kind === 'music') {
     const seconds = script.shots.reduce((n, k) => n + k.seconds, 0);
