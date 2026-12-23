@@ -36,7 +36,11 @@ export type Status = 'waiting' | 'ready' | 'queued' | 'running' | 'review' | 'co
 export interface Version { id: string; n: number; data: any; file: string | null; mime: string | null; model: string; cost: number; note: string; created_at: string; current?: boolean }
 export interface Node { id: string; step: string; kind: string; key: string; title: string; status: Status; error: string | null; price: number | null; needs: string[]; versions: number; at: { x: number; y: number } | null; version: Version | null;
   /** The user's own picture this node is made from, when it has one. */
-  own: { file: string; prompt: string; exact: boolean } | null }
+  own: { file: string; prompt: string; exact: boolean } | null;
+  /** For a node the user added by hand: its words and, for a clip, its length. */
+  free: { prompt: string; seconds: number } | null;
+  /** For a clip of the user's own that is in the final film: the shot it comes after ('' = before the first). */
+  extra: { after: string } | null }
 export interface Message { id: number; role: 'system' | 'user'; code: string; detail: Record<string, any>; created_at: string }
 export interface Stage { step: string | null; state: 'ready' | 'working' | 'review' | 'waiting' | 'done'; cost: number; count: number }
 export interface ProjectView {
@@ -47,4 +51,6 @@ export interface ProjectView {
 }
 
 /** Kinds of node that hold a picture and so can take one of the user's own. */
-export const PICTURE_KINDS = ['character_design', 'character_turn', 'character_faces', 'scene_main', 'scene_views', 'board'];
+export const PICTURE_KINDS = ['character_design', 'character_turn', 'character_faces', 'scene_main', 'scene_views', 'board', 'free_image'];
+/** Kinds whose result can be copied as a node of the user's own. */
+export const CLIP_KINDS = ['shot', 'free_video'];

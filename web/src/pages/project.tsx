@@ -75,7 +75,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
 
         {mode === 'canvas' ? (
           <div className="relative min-h-0 flex-1">
-            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} />
+            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} />
             {pickedNode && (
               <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
                 <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} />
@@ -145,7 +145,8 @@ function Log({ messages, stepName, settle, retry }: { messages: Message[]; stepN
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
       {messages.map((m) => {
         if (m.code === 'plan') return <PlanCard key={m.id} message={m} settle={settle} />;
-        const key = 'msg.' + m.code;
+        // A change to the script made on the canvas names what was added or taken away.
+        const key = m.code === 'script_edited' ? `msg.script_edited.${m.detail.add ? 'add' : 'remove'}.${m.detail.add ?? m.detail.remove}` : 'msg.' + m.code;
         // The name of the thing a line is about, and the reason a run stopped, in the reader's language.
         const kind = 'kind.' + m.detail.kind;
         const why = 'refresh.why.' + m.detail.reason;
@@ -265,6 +266,7 @@ function NodeCard({ node, act, openHistory, close, own }: { node: Node; act: (pa
       </div>
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
       {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}
+      {node.free && <p className="text-sm whitespace-pre-wrap text-dim">{node.free.prompt}</p>}
       {node.own && <p className="text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</p>}
       {node.status === 'stale' && <p className="text-xs text-warn">{t('node.staleHint')}</p>}
       {node.error && <p className="text-xs text-err">{node.error}</p>}

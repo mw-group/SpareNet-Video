@@ -2,22 +2,19 @@
 // script as text, a character with its description, a shot with what happens in it, clips that play in
 // place. Cards stand in blocks in the order of work: script, characters and places, shots, final film.
 // Cards can be dragged, the canvas panned and zoomed; where a card was put is remembered on the server.
+// The right mouse button opens a menu: on the empty canvas to add things, on a card for what can be done
+// with it. Besides the nodes the script calls for there are nodes of the user's own; a line drawn from a
+// picture to one of those makes the picture something it goes by.
 
-import { Background, Controls, Handle, MiniMap, Position, ReactFlow, type Edge, type Node as FlowNode, type NodeChangeset, type NodeProps } from '@xyflow/react';
+import { Background, Controls, Handle, MiniMap, Position, ReactFlow, type Connection, type Edge, type Node as FlowNode, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Check, ImageUp, Loader2, RefreshCw, Wand2 } from 'lucide-react';
+import { Check, Clapperboard, Copy, Film, Grip, History, Image, ImagePlus, ImageUp, Link2, Loader2, MapPin, MessageSquarePlus, Pencil, RefreshCw, Send, StickyNote, Trash2, Unlink, UserPlus, Video, Wand2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { PICTURE_KINDS, api, type Node, type Status } from '../api';
+import { CLIP_KINDS, PICTURE_KINDS, api, type Node, type Status } from '../api';
 import { useT, type Key } from '../i18n';
 import { Button, Pill, cx } from '../ui';
-import { Picture, TONE } from './project';
-
-interface ScriptData {
-  title?: string;
-  characters?: { id: string; name: string; look: string; voice: string }[];
-  scenes?: { id: string; name: string; look: string }[];
-  shots?: { id: string; seconds: number; scene: string; characters: string[]; picture: string; camera: string; lines: { who: string; text: string }[]; sound: string; caption: string }[];
-}
+import { AddToScript, FreeForm, Give, Menu, Place, Refs, Remove, nameOf, type Entry, type ScriptData } from './canvas-menu';
+import { TONE } from './project';
 
 // Every kind of card has its own fixed size, so the canvas can lay everything out without measuring.
 const SIZE: Record<string, { w: number; h: number }> = {
@@ -26,6 +23,7 @@ const SIZE: Record<string, { w: number; h: number }> = {
   scene_main: { w: 360, h: 400 }, scene_views: { w: 360, h: 300 },
   board: { w: 360, h: 440 }, shot: { w: 360, h: 400 },
   music: { w: 360, h: 190 }, final: { w: 600, h: 500 },
+  free_image: { w: 360, h: 400 }, free_video: { w: 360, h: 400 }, note: { w: 260, h: 200 },
 };
 const sizeOf = (kind: string) => SIZE[kind] ?? { w: 320, h: 300 };
 const GAP = 40;
@@ -104,6 +102,9 @@ const LINE: Record<Status, string> = { waiting: 'var(--line)', ready: 'var(--lin
 
 type Act = (path: string, body?: unknown) => Promise<void>;
 type CardData = { node: Node; picked: boolean; script: ScriptData | null; act: Act; own: (node: Node) => void };
+/** A picture can be linked from; a picture or clip of the user's own can be linked to. */
+const givesRef = (n: Node) => PICTURE_KINDS.includes(n.kind);
+const takesRef = (n: Node) => n.kind === 'free_image' || n.kind === 'free_video';
 
 /** A label with its text, for the small facts under a picture. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -154,6 +155,14 @@ function Words({ node, script }: { node: Node; script: ScriptData | null }) {
       </div>
     );
   }
+  if (node.free) {
+    return (
+      <div className="nowheel min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+        {node.kind === 'free_video' && <div className="text-xs text-mute">{node.free.seconds}s{node.extra ? ' · ' + t('free.inFilm') : ''}</div>}
+        <div className="text-[13px] leading-snug whitespace-pre-wrap">{node.free.prompt}</div>
+      </div>
+    );
+  }
   if (node.kind === 'final' && script?.shots) {
     return <div className="text-xs text-mute">{t('canvas.shots', { n: script.shots.length, seconds: script.shots.reduce((n, k) => n + k.seconds, 0) })}</div>;
   }
@@ -179,10 +188,20 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
   const v = node.version;
   // A press on a button must not also count as a click on the card.
   const press = (path: string, body?: unknown) => (e: React.MouseEvent) => { e.stopPropagation(); void act(path, body); };
+  // The ends a line can be drawn from or to are shown larger, so that they can be caught with the pointer.
+  const end = (on: boolean) => (on ? '!h-3 !w-3 !border-2 !border-card !bg-pri' : '!border-0 !bg-line');
+  if (node.kind === 'note') {
+    return (
+      <div style={{ width: w, height: h }} className={cx('flex flex-col gap-2 rounded-xl border bg-warn/10 p-3 text-ink', picked ? 'border-warn ring-2 ring-warn/40' : 'border-warn/40')}>
+        <div className="shrink-0 text-xs font-medium text-warn">{t('kind.note')}</div>
+        <div className="nowheel min-h-0 flex-1 overflow-y-auto text-[13px] leading-snug whitespace-pre-wrap">{node.free?.prompt}</div>
+      </div>
+    );
+  }
   return (
     <div style={{ width: w, height: h }}
       className={cx('flex flex-col gap-2 rounded-xl border bg-card p-3 text-ink', picked ? 'border-pri ring-2 ring-pri/40' : node.status === 'stale' ? 'border-warn/60' : node.status === 'failed' ? 'border-err/60' : 'border-line')}>
-      <Handle id="l" type="target" position={Position.Left} isConnectable={false} className="!border-0 !bg-line" />
+      <Handle id="l" type="target" position={Position.Left} isConnectable={takesRef(node)} className={end(takesRef(node))} />
       <Handle id="t" type="target" position={Position.Top} isConnectable={false} className="!border-0 !bg-line" />
       <div className="flex shrink-0 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(('kind.' + node.kind) as Key, { title: node.title })}</span>
@@ -213,7 +232,7 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
           </div>
         )}
       </div>
-      <Handle id="r" type="source" position={Position.Right} isConnectable={false} className="!border-0 !bg-line" />
+      <Handle id="r" type="source" position={Position.Right} isConnectable={givesRef(node) && made} className={end(givesRef(node) && made)} />
       <Handle id="b" type="source" position={Position.Bottom} isConnectable={false} className="!border-0 !bg-line" />
     </div>
   );
@@ -235,8 +254,18 @@ const handlesOf = (kind: string) => {
   ];
 };
 
-export function Canvas({ projectId, nodes, picked, pick, act, own }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act; own: (node: Node) => void }) {
+type Open =
+  | { is: 'menu'; x: number; y: number; at: { x: number; y: number }; node?: Node; edge?: { from: string; to: string } }
+  | { is: 'script'; what: 'character' | 'scene' | 'shot' }
+  | { is: 'free'; kind: string; at?: { x: number; y: number }; node?: string }
+  | { is: 'refs' | 'give' | 'place' | 'remove'; node: string };
+
+export function Canvas({ projectId, nodes, picked, pick, act, own, history, reload }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act; own: (node: Node) => void; history: (node: Node) => void; reload: () => Promise<void> }) {
   const { t } = useT();
+  const [open, setOpen] = useState<Open | null>(null);
+  const [dots, setDots] = useState(() => localStorage.getItem('video.dots') !== 'off');
+  const flow = useRef<ReactFlowInstance<FlowNode, Edge> | null>(null);
+  const shut = useCallback(() => setOpen(null), []);
   // Positions being dragged right now. They win over what the server last said until the drag is saved.
   const [moved, setMoved] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [reset, setReset] = useState(false);
@@ -250,14 +279,16 @@ export function Canvas({ projectId, nodes, picked, pick, act, own }: { projectId
 
   // Nodes come and go when the script changes: forget local positions of nodes that no longer exist.
   useEffect(() => { setMoved((m) => new Map([...m].filter(([id]) => shape.includes(id)))); }, [shape]);
-  // Once any card has a place of its own, the block titles would stand over the wrong cards, so they are shown for the automatic layout only.
-  const free = !reset && (moved.size > 0 || nodes.some((n) => n.at));
+  // Once a card of the script has a place of its own, the block titles would stand over the wrong cards, so they are shown for the automatic layout only.
+  // Nodes of the user's own always have a place of their own and do not count.
+  const mine = new Set(nodes.filter((n) => n.step === 'free').map((n) => n.id));
+  const free = !reset && ([...moved.keys()].some((id) => !mine.has(id)) || nodes.some((n) => n.at && n.step !== 'free'));
 
   const flowNodes = useMemo<FlowNode[]>(() => [
     ...(free ? [] : auto.titles.map((x): FlowNode => ({ id: 'title:' + x.id, type: 'title', position: { x: x.x, y: x.y }, data: { text: t(('step.' + x.step) as Key) }, draggable: false, selectable: false, connectable: false, width: 300, height: 36 }))),
     ...nodes.map((n): FlowNode => ({
       id: n.id, type: 'card', position: moved.get(n.id) ?? (reset ? null : n.at) ?? auto.at.get(n.id) ?? { x: 0, y: 0 },
-      data: { node: n, picked: n.id === picked, script, act: stable, own }, draggable: true, selectable: false, connectable: false,
+      data: { node: n, picked: n.id === picked, script, act: stable, own }, draggable: true, selectable: false, connectable: givesRef(n) || takesRef(n),
       // Size and line ends are given, not measured, so the canvas can draw at once.
       width: sizeOf(n.kind).w, height: sizeOf(n.kind).h, handles: handlesOf(n.kind),
     })),
@@ -276,7 +307,7 @@ export function Canvas({ projectId, nodes, picked, pick, act, own }: { projectId
       // A clip stands right under its opening frame, so that line runs straight down.
       const down = from.kind === 'board' && n.kind === 'shot';
       return [{ id: from.id + '>' + n.id, source: from.id, target: n.id, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', animated: busy,
-        style: { stroke: color, strokeWidth: mine ? 2.5 : 1.5, opacity: mine ? 1 : picked ? 0.1 : down ? 0.7 : 0.28 }, zIndex: mine ? 2 : 0, focusable: false, selectable: false }];
+        style: { stroke: color, strokeWidth: mine ? 2.5 : 1.5, opacity: mine ? 1 : picked ? 0.1 : down || n.step === 'free' ? 0.7 : 0.28 }, zIndex: mine ? 2 : 0, focusable: false, selectable: false, interactionWidth: n.step === 'free' ? 24 : 0 }];
     }));
   }, [nodes, picked]);
 
@@ -300,19 +331,101 @@ export function Canvas({ projectId, nodes, picked, pick, act, own }: { projectId
     setReset(true);
     void api(`/projects/${projectId}/layout`, { places: [] }).catch(() => undefined);
   };
+  const toggleDots = () => setDots((on) => { localStorage.setItem('video.dots', on ? 'off' : 'on'); return !on; });
+
+  // A line drawn by hand from a picture to a node of the user's own.
+  const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+  const linkable = useCallback((c: Connection | Edge) => {
+    const from = byId.get(c.source), to = byId.get(c.target);
+    return !!from && !!to && from.id !== to.id && givesRef(from) && takesRef(to) && !to.needs.includes(from.key);
+  }, [byId]);
+  const link = useCallback((c: Connection) => { void stable(`/nodes/${c.target}/refs`, { from: c.source }); }, [stable]);
+
+  const menuAt = (e: { clientX: number; clientY: number; preventDefault: () => void }, more: { node?: Node; edge?: { from: string; to: string } } = {}) => {
+    e.preventDefault();
+    const at = flow.current?.screenToFlowPosition({ x: e.clientX, y: e.clientY }) ?? { x: 0, y: 0 };
+    setOpen({ is: 'menu', x: e.clientX, y: e.clientY, at: { x: Math.round(at.x), y: Math.round(at.y) }, ...more });
+  };
+
+  const settled = nodes.find((n) => n.kind === 'script')?.status === 'confirmed' && !!script?.shots;
+  const entries = (m: Extract<Open, { is: 'menu' }>): (Entry | null)[] => {
+    if (m.edge) return [{ label: t('menu.unlink'), icon: <Unlink size={14} />, run: () => void act(`/nodes/${m.edge!.to}/refs`, { from: m.edge!.from, remove: true }) }];
+    const n = m.node;
+    if (!n) {
+      const need = settled ? undefined : t('menu.needScript');
+      return [
+        { label: t('menu.add.character'), icon: <UserPlus size={14} />, disabled: !settled, hint: need, run: () => setOpen({ is: 'script', what: 'character' }) },
+        { label: t('menu.add.scene'), icon: <MapPin size={14} />, disabled: !settled, hint: need, run: () => setOpen({ is: 'script', what: 'scene' }) },
+        { label: t('menu.add.shot'), icon: <Clapperboard size={14} />, disabled: !settled, hint: need, run: () => setOpen({ is: 'script', what: 'shot' }) },
+        null,
+        { label: t('menu.add.free_image'), icon: <ImagePlus size={14} />, run: () => setOpen({ is: 'free', kind: 'free_image', at: m.at }) },
+        { label: t('menu.add.free_video'), icon: <Video size={14} />, run: () => setOpen({ is: 'free', kind: 'free_video', at: m.at }) },
+        { label: t('menu.add.note'), icon: <StickyNote size={14} />, run: () => setOpen({ is: 'free', kind: 'note', at: m.at }) },
+        null,
+        { label: t('canvas.tidy'), icon: <Wand2 size={14} />, run: tidy },
+        { label: t(dots ? 'menu.dotsOff' : 'menu.dotsOn'), icon: <Grip size={14} />, run: toggleDots },
+      ];
+    }
+    const busy = n.status === 'queued' || n.status === 'running';
+    const made = !!n.version;
+    const isFree = n.step === 'free';
+    const out: (Entry | null)[] = [];
+    if (n.kind !== 'note') {
+      if (n.price !== null && !busy && n.status !== 'waiting') out.push({ label: t(made ? 'node.again' : 'node.make', { n: n.price }), icon: <RefreshCw size={14} />, run: () => void act(`/nodes/${n.id}/run`, {}) });
+      if (made && !busy) out.push({ label: t('menu.againWith'), icon: <MessageSquarePlus size={14} />, run: () => pick(n.id) });
+      if ((n.status === 'review' || n.status === 'stale') && made) out.push({ label: t(n.status === 'stale' ? 'node.keep' : 'node.confirm'), icon: <Check size={14} />, run: () => void act(`/nodes/${n.id}/confirm`) });
+      if (PICTURE_KINDS.includes(n.kind) && !busy && n.status !== 'waiting') out.push({ label: t('own.button'), icon: <ImageUp size={14} />, run: () => own(n) });
+      if (n.versions > 1) out.push({ label: t('node.history', { n: n.versions }), icon: <History size={14} />, run: () => history(n) });
+    }
+    if (isFree) {
+      if (out.length) out.push(null);
+      out.push({ label: t('menu.edit'), icon: <Pencil size={14} />, disabled: busy, run: () => setOpen({ is: 'free', kind: n.kind, node: n.id }) });
+      if (takesRef(n)) out.push({ label: t('menu.refs'), icon: <Link2 size={14} />, hint: n.needs.length ? String(n.needs.length) : undefined, disabled: busy, run: () => setOpen({ is: 'refs', node: n.id }) });
+      if (n.kind === 'free_image' && made) out.push({ label: t('menu.give'), icon: <Send size={14} />, run: () => setOpen({ is: 'give', node: n.id }) });
+      if (n.kind === 'free_video') out.push({ label: t(n.extra ? 'menu.placed' : 'menu.place'), icon: <Film size={14} />, run: () => setOpen({ is: 'place', node: n.id }) });
+    }
+    if ((PICTURE_KINDS.includes(n.kind) || CLIP_KINDS.includes(n.kind)) && n.status !== 'waiting') {
+      out.push(null, { label: t('menu.copy'), icon: n.kind === 'shot' || n.kind === 'free_video' ? <Video size={14} /> : <Copy size={14} />, run: () => {
+        const p = shown.current.find((x) => x.id === n.id)?.position ?? m.at;
+        void act(`/nodes/${n.id}/copy`, { x: p.x + 60, y: p.y + 60 });
+      } });
+    }
+    const [what] = n.key.split(':');
+    if (isFree || ['char', 'scene', 'shot'].includes(what)) {
+      out.push(null, { label: t(isFree ? 'menu.remove' : (('menu.remove.' + what) as Key)), icon: <Trash2 size={14} />, danger: true, disabled: !isFree && !settled, run: () => setOpen({ is: 'remove', node: n.id }) });
+    }
+    return out.length ? out : [{ label: nameOf(t, n), icon: <Image size={14} />, disabled: true, run: () => undefined }];
+  };
+  const target = open && 'node' in open && typeof open.node === 'string' ? byId.get(open.node) : undefined;
 
   return (
+    <>
     <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={TYPES} onNodesChange={onNodesChange} onNodeDragStop={save}
+      onInit={(f) => { flow.current = f; }} onConnect={link} isValidConnection={linkable}
+      // Without a click handler the canvas takes lines out of reach of the pointer, and the right button would not find them.
+      onEdgeClick={() => undefined}
+      onPaneContextMenu={(e) => menuAt(e)}
+      onNodeContextMenu={(e, n) => { if (n.type === 'card') menuAt(e, { node: (n.data as CardData).node }); else e.preventDefault(); }}
+      onEdgeContextMenu={(e, edge) => { const to = byId.get(edge.target); if (to && takesRef(to)) menuAt(e, { edge: { from: edge.source, to: edge.target } }); else e.preventDefault(); }}
       onNodeClick={(_, n) => { if (n.type === 'card') pick(n.id === picked ? null : n.id); }} onPaneClick={() => pick(null)}
       forceColorMode="dark" fitView fitViewOptions={{ padding: 0.08, maxZoom: 1 }} minZoom={0.08} maxZoom={2}
-      nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} proOptions={{ hideAttribution: true }}
+      nodesConnectable elementsSelectable={false} deleteKeyCode={null} proOptions={{ hideAttribution: true }}
       style={{ background: 'var(--bg)' }}>
-      <Background color="var(--mute)" gap={24} size={1.6} />
+      {dots && <Background color="var(--dot)" gap={24} size={1.3} />}
       <Controls showInteractive={false} position="bottom-left">
         <button type="button" className="react-flow__controls-button" onClick={tidy} title={t('canvas.tidy')} aria-label={t('canvas.tidy')}><Wand2 size={14} /></button>
+        <button type="button" className="react-flow__controls-button" onClick={toggleDots} aria-pressed={dots} title={t(dots ? 'menu.dotsOff' : 'menu.dotsOn')} aria-label={t(dots ? 'menu.dotsOff' : 'menu.dotsOn')}><Grip size={14} style={{ opacity: dots ? 1 : 0.45 }} /></button>
       </Controls>
       <MiniMap pannable zoomable position="bottom-right" style={{ background: 'var(--panel)' }} maskColor="rgba(0,0,0,0.5)"
         nodeColor={(n) => (n.type === 'card' ? LINE[(n.data as CardData).node.status] : 'transparent')} nodeStrokeWidth={0} />
     </ReactFlow>
+    {open?.is === 'menu' && <Menu x={open.x} y={open.y} entries={entries(open)} close={shut} />}
+    {open?.is === 'script' && script && <AddToScript what={open.what} projectId={projectId} script={script} close={shut} done={reload} />}
+    {open?.is === 'free' && <FreeForm kind={open.kind} node={open.node ? byId.get(open.node) : undefined} projectId={projectId} at={open.at} close={shut} done={reload} />}
+    {open?.is === 'refs' && target && <Refs node={target} nodes={nodes} close={shut} done={reload} />}
+    {open?.is === 'give' && target && <Give node={target} nodes={nodes} close={shut} done={reload} />}
+    {open?.is === 'place' && target && <Place node={target} script={script} close={shut} done={reload} />}
+    {open?.is === 'remove' && target && <Remove node={target} nodes={nodes} close={shut} done={reload} />}
+    </>
   );
 }
