@@ -305,9 +305,9 @@ export function Canvas({ projectId, nodes, picked, pick, act, own }: { projectId
     <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={TYPES} onNodesChange={onNodesChange} onNodeDragStop={save}
       onNodeClick={(_, n) => { if (n.type === 'card') pick(n.id === picked ? null : n.id); }} onPaneClick={() => pick(null)}
       forceColorMode="dark" fitView fitViewOptions={{ padding: 0.08, maxZoom: 1 }} minZoom={0.08} maxZoom={2}
-      nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} proOptions={{ hideAttribution: false }}
+      nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} proOptions={{ hideAttribution: true }}
       style={{ background: 'var(--bg)' }}>
-      <Background color="var(--line)" gap={24} />
+      <Background color="var(--mute)" gap={24} size={1.6} />
       <Controls showInteractive={false} position="bottom-left">
         <button type="button" className="react-flow__controls-button" onClick={tidy} title={t('canvas.tidy')} aria-label={t('canvas.tidy')}><Wand2 size={14} /></button>
       </Controls>
