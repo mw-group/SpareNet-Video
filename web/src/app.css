@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+/* Dark is the default theme. Every other theme only swaps these variables. */
+:root {
+  --bg: #0b0c10;
+  --panel: #12141b;
+  --card: #171a23;
+  --soft: #1f2330;
+  --line: #2a2f3d;
+  --ink: #eef0f6;
+  --dim: #a4abbd;
+  --mute: #6f778b;
+  --pri: #8b6cff;
+  --pri-ink: #ffffff;
+  --pri-s: #8b6cff26;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --err: #f87171;
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #f5f6fa;
+  --panel: #ffffff;
+  --card: #ffffff;
+  --soft: #eef0f6;
+  --line: #dfe3ec;
+  --ink: #151821;
+  --dim: #4d5568;
+  --mute: #7d8598;
+  --pri: #6a4cf0;
+  --pri-ink: #ffffff;
+  --pri-s: #6a4cf01f;
+  --ok: #059669;
+  --warn: #b45309;
+  --err: #dc2626;
+  color-scheme: light;
+}
+
+/* Colour themes: dark surfaces tinted with the theme colour, which also becomes the accent. */
+[data-theme="red"]    { --pri: #f2545b; --pri-ink: #ffffff; }
+[data-theme="blue"]   { --pri: #4b8dff; --pri-ink: #ffffff; }
+[data-theme="green"]  { --pri: #34c77b; --pri-ink: #05200f; }
+[data-theme="orange"] { --pri: #ff8a3d; --pri-ink: #2a1200; }
+[data-theme="yellow"] { --pri: #f5c542; --pri-ink: #2a2000; }
+[data-theme="pink"]   { --pri: #ff6fae; --pri-ink: #2b0a1a; }
+[data-theme="purple"] { --pri: #a36bff; --pri-ink: #ffffff; }
+[data-theme="red"], [data-theme="blue"], [data-theme="green"], [data-theme="orange"],
+[data-theme="yellow"], [data-theme="pink"], [data-theme="purple"] {
+  --bg: color-mix(in srgb, var(--pri) 5%, #0a0b0e);
+  --panel: color-mix(in srgb, var(--pri) 8%, #111318);
+  --card: color-mix(in srgb, var(--pri) 10%, #16181f);
+  --soft: color-mix(in srgb, var(--pri) 14%, #1d2029);
+  --line: color-mix(in srgb, var(--pri) 22%, #282c38);
+  --pri-s: color-mix(in srgb, var(--pri) 16%, transparent);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-card: var(--card);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-dim: var(--dim);
+  --color-mute: var(--mute);
+  --color-pri: var(--pri);
+  --color-pri-ink: var(--pri-ink);
+  --color-pri-s: var(--pri-s);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-err: var(--err);
+  --font-sans: Inter, "Hiragino Sans", "Yu Gothic", "PingFang SC", "Noto Sans JP", system-ui, sans-serif;
+  --font-mono: "SF Mono", Consolas, ui-monospace, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }

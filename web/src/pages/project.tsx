@@ -1,0 +1,190 @@
+// One project: on the left everything that has been made, step by step; on the right what happened and
+// what the project is waiting for now. The page asks again every second while something is being made.
+
+import { Check, History, Loader2, RefreshCw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
+import { useT, type Key } from '../i18n';
+import { errorText } from '../main';
+import { Link } from '../router';
+import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
+
+const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
+
+export function ProjectPage({ id, onBalance }: { id: string; onBalance: () => void }) {
+  const { t, has } = useT();
+  const [view, setView] = useState<ProjectView | null>(null);
+  const [error, setError] = useState('');
+  const [history, setHistory] = useState<Node | null>(null);
+  const balance = useRef('');
+
+  const load = useCallback(async () => {
+    try {
+      const v = await api<ProjectView>('/projects/' + id);
+      setView(v);
+      // The number in the page header follows whenever credits moved.
+      const now = JSON.stringify(v.balance);
+      if (balance.current && balance.current !== now) onBalance();
+      balance.current = now;
+    } catch (e) { setError(errorText(e, t, has)); }
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { void load(); }, [load]);
+  const working = !!view?.nodes.some((n) => n.status === 'queued' || n.status === 'running');
+  useEffect(() => {
+    if (!working) return;
+    const timer = setInterval(() => void load(), 1000);
+    return () => clearInterval(timer);
+  }, [working, load]);
+
+  const act = async (path: string, body: unknown = {}) => {
+    setError('');
+    try { await api(path, body); } catch (e) { setError(errorText(e, t, has)); }
+    await load();
+  };
+
+  if (!view) return error ? <p className="p-8 text-sm text-err">{error}</p> : null;
+  const steps = [...new Set(view.nodes.map((n) => n.step))];
+  const stepName = (s: string | null) => (s && has('step.' + s) ? t(('step.' + s) as Key) : '');
+  const { stage } = view;
+
+  return (
+    <div className="flex h-full">
+      <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
+        <Link to="/" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
+        <h1 className="mt-1 text-xl font-semibold">{view.project.title}</h1>
+        <p className="mt-1 text-sm text-dim">{view.project.idea}</p>
+        <p className="mt-1 text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s</p>
+
+        {steps.map((step) => (
+          <section key={step} className="mt-7">
+            <h2 className="mb-3 text-sm font-semibold text-dim">{stepName(step)}</h2>
+            <div className={cx('grid gap-3', step === 'script' || step === 'final' ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]')}>
+              {view.nodes.filter((n) => n.step === step).map((n) => (
+                <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+
+      <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
+        <Log messages={view.messages} stepName={stepName} />
+        <div className="border-t border-line p-4">
+          {error && <p className="mb-2 text-sm text-err">{error}</p>}
+          <p className="text-sm">
+            {stage.state === 'done' ? t('stage.done') : t(('stage.' + stage.state) as Key, { step: stepName(stage.step), count: stage.count, cost: stage.cost })}
+          </p>
+          <div className="mt-3 flex gap-2">
+            {stage.state === 'ready' && <Button kind="primary" onClick={() => void act(`/projects/${id}/run-step`, { step: stage.step })}>{t('stage.run')}</Button>}
+            {stage.state === 'review' && <Button kind="primary" onClick={() => void act(`/projects/${id}/confirm-step`, { step: stage.step })}><Check size={16} />{t('stage.confirm')}</Button>}
+            {stage.state === 'working' && <Loader2 size={20} className="animate-spin text-pri" />}
+          </div>
+        </div>
+      </aside>
+
+      {history && <HistoryModal node={history} close={() => setHistory(null)} use={async (v) => { await act(`/nodes/${history.id}/use`, { version: v }); setHistory(null); }} />}
+    </div>
+  );
+}
+
+function Log({ messages, stepName }: { messages: Message[]; stepName: (s: string | null) => string }) {
+  const { t, has } = useT();
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
+  return (
+    <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+      {messages.map((m) => {
+        const key = 'msg.' + m.code;
+        const text = has(key) ? t(key, { ...m.detail, step: stepName(m.detail.step ?? null) }) : m.code;
+        return (
+          <div key={m.id} className={cx('max-w-[90%] rounded-2xl px-3 py-2 text-sm', m.role === 'user' ? 'ml-auto bg-pri-s text-ink' : m.code === 'node_failed' ? 'bg-err/10 text-err' : 'bg-soft text-dim')}>{text}</div>
+        );
+      })}
+      <div ref={end} />
+    </div>
+  );
+}
+
+function Picture({ version, wide }: { version: Version; wide?: boolean }) {
+  if (!version.file) return null;
+  const cls = cx('w-full rounded-lg bg-black/30 object-contain', wide ? 'max-h-80' : 'aspect-video');
+  // Real clips and sound arrive as video/* and audio/*; the stand-in models draw a labelled picture for everything.
+  if (version.mime?.startsWith('video/')) return <video className={cls} src={version.file} controls playsInline />;
+  if (version.mime?.startsWith('audio/')) return <audio className="w-full" src={version.file} controls />;
+  return <img className={cls} src={version.file} alt="" loading="lazy" />;
+}
+
+function ScriptText({ data }: { data: any }) {
+  const { t } = useT();
+  const name = (id: string, list: any[]) => list?.find((x) => x.id === id)?.name ?? id;
+  return (
+    <ol className="space-y-2 text-sm">
+      {(data.shots ?? []).map((k: any, i: number) => (
+        <li key={k.id} className="rounded-lg bg-soft/60 px-3 py-2">
+          <div className="text-xs text-mute">{t('node.shotLine', { n: i + 1, seconds: k.seconds, scene: name(k.scene, data.scenes) })}</div>
+          <div className="mt-0.5">{k.picture}</div>
+          {(k.lines ?? []).map((l: any, j: number) => <div key={j} className="text-dim">{name(l.who, data.characters)}：{l.text}</div>)}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function NodeCard({ node, act, openHistory }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void }) {
+  const { t } = useT();
+  const [note, setNote] = useState('');
+  const busy = node.status === 'queued' || node.status === 'running';
+  const made = !!node.version;
+  const run = async () => { await act(`/nodes/${node.id}/run`, { note }); setNote(''); };
+  return (
+    <div className={cx('flex flex-col gap-2 rounded-xl border bg-card p-3', node.status === 'stale' ? 'border-warn/50' : node.status === 'failed' ? 'border-err/50' : 'border-line')}>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(('kind.' + node.kind) as Key, { title: node.title })}</span>
+        <Pill tone={TONE[node.status]}>{busy && <Loader2 size={12} className="mr-1 animate-spin" />}{t(('status.' + node.status) as Key)}</Pill>
+      </div>
+      {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
+      {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}
+      {node.status === 'stale' && <p className="text-xs text-warn">{t('node.staleHint')}</p>}
+      {node.error && <p className="text-xs text-err">{node.error}</p>}
+      {!busy && node.status !== 'waiting' && (
+        <div className="mt-auto space-y-2">
+          {made && <input className={cx(inputClass, 'h-8 py-1 text-xs')} placeholder={t('node.note')} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />}
+          <div className="flex flex-wrap gap-2">
+            {node.price !== null && (
+              <Button size="sm" kind={made ? 'soft' : 'primary'} onClick={() => void run()}>
+                {made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: node.price })}
+              </Button>
+            )}
+            {(node.status === 'review' || node.status === 'stale') && made && (
+              <Button size="sm" kind="primary" onClick={() => void act(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
+            )}
+            {node.versions > 1 && <Button size="sm" kind="ghost" onClick={openHistory}><History size={13} />{t('node.history', { n: node.versions })}</Button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HistoryModal({ node, close, use }: { node: Node; close: () => void; use: (version: string) => Promise<void> }) {
+  const { t } = useT();
+  const [versions, setVersions] = useState<Version[]>([]);
+  useEffect(() => { void api<{ versions: Version[] }>(`/nodes/${node.id}/versions`).then((r) => setVersions(r.versions)); }, [node.id]);
+  return (
+    <Modal title={t(('kind.' + node.kind) as Key, { title: node.title })} close={close} closeLabel={t('node.close')}>
+      <ul className="space-y-4">
+        {versions.map((v) => (
+          <li key={v.id} className="rounded-xl border border-line p-3">
+            <div className="mb-2 flex items-center gap-2 text-sm">
+              <span className="flex-1">{t('node.version', { n: v.n, cost: v.cost })}</span>
+              {v.current ? <Pill tone="ok">{t('node.current')}</Pill> : <Button size="sm" onClick={() => void use(v.id)}>{t('node.use')}</Button>}
+            </div>
+            {v.note && <p className="mb-2 text-xs text-dim">{v.note}</p>}
+            {node.kind === 'script' ? <ScriptText data={v.data} /> : <Picture version={v} wide />}
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}

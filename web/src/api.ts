@@ -1,0 +1,41 @@
+// Talking to the API. Every call goes to /api/ on the site's own address and carries the session cookie.
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string) { super(code); this.status = status; this.code = code; }
+}
+
+/** GET when there is no body, POST when there is one, unless a method is given. */
+export async function api<R = unknown>(path: string, body?: unknown, method?: 'GET' | 'POST' | 'DELETE'): Promise<R> {
+  let res: Response;
+  try {
+    res = await fetch('/api' + path, {
+      method: method ?? (body === undefined ? 'GET' : 'POST'),
+      credentials: 'same-origin',
+      headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, 'offline');
+  }
+  let data: unknown = null;
+  try { data = await res.json(); } catch { /* an empty or non-JSON answer is handled below */ }
+  if (!res.ok) throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? 'http_' + res.status);
+  return data as R;
+}
+
+export interface Balance { balance: number; held: number; free: number }
+export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null }
+export interface Config { devLogin: boolean; aspects: string[]; steps: string[] }
+export interface ProjectLine { id: string; title: string; aspect: string; seconds: number; created_at: string; nodes: number; confirmed: number }
+
+export type Status = 'waiting' | 'ready' | 'queued' | 'running' | 'review' | 'confirmed' | 'failed' | 'stale';
+export interface Version { id: string; n: number; data: any; file: string | null; mime: string | null; model: string; cost: number; note: string; created_at: string; current?: boolean }
+export interface Node { id: string; step: string; kind: string; key: string; title: string; status: Status; error: string | null; price: number | null; needs: string[]; versions: number; version: Version | null }
+export interface Message { id: number; role: 'system' | 'user'; code: string; detail: Record<string, any>; created_at: string }
+export interface Stage { step: string | null; state: 'ready' | 'working' | 'review' | 'waiting' | 'done'; cost: number; count: number }
+export interface ProjectView {
+  project: { id: string; title: string; idea: string; style: string; aspect: string; seconds: number };
+  nodes: Node[]; stage: Stage; messages: Message[]; balance: Balance;
+}
