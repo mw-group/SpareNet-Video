@@ -101,7 +101,7 @@ export function autoLayout(nodes: Node[]): Placed {
 const LINE: Record<Status, string> = { waiting: 'var(--line)', ready: 'var(--line)', queued: 'var(--warn)', running: 'var(--warn)', review: 'var(--pri)', confirmed: 'var(--ok)', failed: 'var(--err)', stale: 'var(--warn)' };
 
 type Act = (path: string, body?: unknown) => Promise<void>;
-type CardData = { node: Node; picked: boolean; script: ScriptData | null; act: Act; own: (node: Node) => void };
+type CardData = { node: Node; picked: boolean; script: ScriptData | null; act: Act };
 /** A picture can be linked from; a picture or clip of the user's own can be linked to. */
 const givesRef = (n: Node) => PICTURE_KINDS.includes(n.kind);
 const takesRef = (n: Node) => n.kind === 'free_image' || n.kind === 'free_video';
@@ -181,11 +181,12 @@ function Media({ node }: { node: Node }) {
 
 const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
   const { t } = useT();
-  const { node, picked, script, act, own } = data;
+  const { node, picked, script, act } = data;
   const { w, h } = sizeOf(node.kind);
   const busy = node.status === 'queued' || node.status === 'running';
   const made = !!node.version;
   const v = node.version;
+  // Only making and confirming are on the card itself; everything else is in the detail panel and the right-button menu.
   // A press on a button must not also count as a click on the card.
   const press = (path: string, body?: unknown) => (e: React.MouseEvent) => { e.stopPropagation(); void act(path, body); };
   // The ends a line can be drawn from or to are shown larger, so that they can be caught with the pointer.
@@ -225,9 +226,6 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
             )}
             {(node.status === 'review' || node.status === 'stale') && made && (
               <Button size="sm" kind="primary" onClick={press(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
-            )}
-            {PICTURE_KINDS.includes(node.kind) && (
-              <Button size="sm" kind="ghost" title={t('own.button')} aria-label={t('own.button')} onClick={(e) => { e.stopPropagation(); own(node); }}><ImageUp size={13} />{node.status === 'confirmed' || !made ? t('own.button') : null}</Button>
             )}
           </div>
         )}
@@ -288,11 +286,11 @@ export function Canvas({ projectId, nodes, picked, pick, act, own, history, relo
     ...(free ? [] : auto.titles.map((x): FlowNode => ({ id: 'title:' + x.id, type: 'title', position: { x: x.x, y: x.y }, data: { text: t(('step.' + x.step) as Key) }, draggable: false, selectable: false, connectable: false, width: 300, height: 36 }))),
     ...nodes.map((n): FlowNode => ({
       id: n.id, type: 'card', position: moved.get(n.id) ?? (reset ? null : n.at) ?? auto.at.get(n.id) ?? { x: 0, y: 0 },
-      data: { node: n, picked: n.id === picked, script, act: stable, own }, draggable: true, selectable: false, connectable: givesRef(n) || takesRef(n),
+      data: { node: n, picked: n.id === picked, script, act: stable }, draggable: true, selectable: false, connectable: givesRef(n) || takesRef(n),
       // Size and line ends are given, not measured, so the canvas can draw at once.
       width: sizeOf(n.kind).w, height: sizeOf(n.kind).h, handles: handlesOf(n.kind),
     })),
-  ], [nodes, moved, auto, picked, reset, script, stable, free, t, own]);
+  ], [nodes, moved, auto, picked, reset, script, stable, free, t]);
 
   const edges = useMemo<Edge[]>(() => {
     const byKey = new Map(nodes.map((n) => [n.key, n]));
