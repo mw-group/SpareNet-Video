@@ -373,6 +373,7 @@ export function Canvas({ projectId, nodes, picked, pick, act, own, history, relo
       if (made && !busy) out.push({ label: t('menu.againWith'), icon: <MessageSquarePlus size={14} />, run: () => pick(n.id) });
       if ((n.status === 'review' || n.status === 'stale') && made) out.push({ label: t(n.status === 'stale' ? 'node.keep' : 'node.confirm'), icon: <Check size={14} />, run: () => void act(`/nodes/${n.id}/confirm`) });
       if (PICTURE_KINDS.includes(n.kind) && !busy && n.status !== 'waiting') out.push({ label: t('own.button'), icon: <ImageUp size={14} />, run: () => own(n) });
+      if (['character_design', 'scene_main', 'board', 'shot'].includes(n.kind) && settled) out.push({ label: t('edit.words'), icon: <Pencil size={14} />, run: () => pick(n.id) });
       if (n.kind === 'script' && made && !busy) out.push({ label: t('edit.button'), icon: <Pencil size={14} />, run: edit });
       if (n.versions > 1) out.push({ label: t('node.history', { n: n.versions }), icon: <History size={14} />, run: () => history(n) });
     }

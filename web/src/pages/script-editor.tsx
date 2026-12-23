@@ -176,3 +176,90 @@ export function ScriptEditor({ node, close, done }: { node: Node; close: () => v
     </Modal>
   );
 }
+
+const ENTRY_KINDS = ['character_design', 'scene_main', 'board', 'shot'];
+/** True when a node's card shows words of the script that can be changed in place. */
+export const hasEntry = (node: Node) => ENTRY_KINDS.includes(node.kind);
+
+/**
+ * The words of the script behind one node, to change right where the node is looked at: a character's
+ * or place's look, or what happens in a shot. Saving writes them back into the script.
+ */
+export function EntryEditor({ node, script: holder, done }: { node: Node; script: Node; done: () => Promise<void> }) {
+  const { t, has } = useT();
+  const data = holder.version?.data as ScriptData | undefined;
+  const [, id] = node.key.split(':');
+  const list = node.kind === 'character_design' ? data?.characters : node.kind === 'scene_main' ? data?.scenes : data?.shots;
+  const original = (list as { id: string }[] | undefined)?.find((x) => x.id === id);
+  const [draft, setDraft] = useState<any>(() => structuredClone(original ?? null));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!data || !original || !draft) return null;
+  const set = (f: (d: any) => void) => setDraft((old: any) => { const next = structuredClone(old); f(next); return next; });
+  const changed = JSON.stringify(draft) !== JSON.stringify(original);
+  const isShot = node.kind === 'board' || node.kind === 'shot';
+  const bad = isShot
+    ? String(draft.picture).trim().length < 2 || !Number.isFinite(draft.seconds) || draft.seconds < 1 || draft.seconds > 60
+    : String(draft.look).trim().length < 2;
+  const cast = (data.characters ?? []).filter((c) => draft.characters?.includes(c.id));
+
+  const save = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const next = structuredClone(data) as any;
+      const key = node.kind === 'character_design' ? 'characters' : node.kind === 'scene_main' ? 'scenes' : 'shots';
+      const entry = isShot ? { ...draft, seconds: Math.round(draft.seconds), lines: draft.lines.filter((l: any) => l.text.trim()) } : draft;
+      next[key] = next[key].map((x: any) => (x.id === id ? entry : x));
+      await api(`/nodes/${holder.id}/script`, { script: next, confirm: true });
+      await done();
+    } catch (e) {
+      setError(e instanceof ApiError && has('err.' + e.code) ? t(('err.' + e.code) as Key) : errorText(e, t, has));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="space-y-2 rounded-lg bg-soft/40 p-2.5">
+      {isShot ? (
+        <>
+          <Field label={t('add.picture')}><textarea className={cx(small, 'resize-y text-[13px]')} rows={4} maxLength={1000} value={draft.picture} onChange={(e) => set((d) => { d.picture = e.target.value; })} /></Field>
+          <div className="grid grid-cols-[84px_1fr] gap-2">
+            <Field label={t('add.seconds')}><input className={small} type="number" min={1} max={60} value={Number.isFinite(draft.seconds) ? draft.seconds : ''} onChange={(e) => set((d) => { d.seconds = Number(e.target.value); })} /></Field>
+            <Field label={t('canvas.camera')}><input className={small} value={draft.camera ?? ''} maxLength={300} onChange={(e) => set((d) => { d.camera = e.target.value; })} /></Field>
+          </div>
+          <div>
+            <div className="mb-1 flex items-center gap-2 text-xs text-dim">{t('edit.lines')}
+              <button type="button" disabled={!cast.length} onClick={() => set((d) => { d.lines.push({ who: cast[0].id, text: '' }); })} className="inline-flex items-center gap-1 rounded-full bg-soft px-2 py-0.5 hover:text-ink disabled:opacity-40"><Plus size={12} />{t('edit.addLine')}</button>
+            </div>
+            <div className="space-y-1.5">
+              {draft.lines.map((l: { who: string; text: string }, j: number) => (
+                <div key={j} className="flex items-center gap-1.5">
+                  <select className={cx(small, 'w-24 shrink-0 px-2 text-xs')} aria-label={t('edit.who')} value={l.who} onChange={(e) => set((d) => { d.lines[j].who = e.target.value; })}>
+                    {(data.characters ?? []).filter((c) => draft.characters.includes(c.id) || c.id === l.who).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  <input className={cx(small, 'text-[13px]')} aria-label={t('edit.said')} value={l.text} maxLength={300} onChange={(e) => set((d) => { d.lines[j].text = e.target.value; })} />
+                  <IconButton label={t('edit.remove')} onClick={() => set((d) => { d.lines.splice(j, 1); })}><Trash2 size={14} /></IconButton>
+                </div>
+              ))}
+            </div>
+          </div>
+          <Field label={t('canvas.sound')}><input className={small} value={draft.sound ?? ''} maxLength={300} onChange={(e) => set((d) => { d.sound = e.target.value; })} /></Field>
+        </>
+      ) : (
+        <>
+          <Field label={t('canvas.look')}><textarea className={cx(small, 'resize-y text-[13px]')} rows={7} maxLength={1000} value={draft.look} onChange={(e) => set((d) => { d.look = e.target.value; })} /></Field>
+          {node.kind === 'character_design' && <Field label={t('canvas.voice')}><input className={small} value={draft.voice ?? ''} maxLength={200} onChange={(e) => set((d) => { d.voice = e.target.value; })} /></Field>}
+        </>
+      )}
+      {error && <p className="text-xs text-err">{error}</p>}
+      {changed && (
+        <div className="flex items-center gap-2">
+          <Button size="sm" kind="primary" disabled={busy || bad} onClick={() => void save()}>{busy && <Loader2 size={13} className="animate-spin" />}{t('edit.saveWords')}</Button>
+          <Button size="sm" kind="ghost" disabled={busy} onClick={() => setDraft(structuredClone(original))}>{t('edit.undo')}</Button>
+          <span className="min-w-0 flex-1 text-xs text-mute">{t('edit.wordsHint')}</span>
+        </div>
+      )}
+    </div>
+  );
+}

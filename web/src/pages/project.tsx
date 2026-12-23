@@ -9,7 +9,7 @@ import { errorText } from '../main';
 import { Link } from '../router';
 import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
 import { Canvas } from './canvas';
-import { ScriptEditor } from './script-editor';
+import { EntryEditor, ScriptEditor, hasEntry } from './script-editor';
 
 export const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
 
@@ -80,7 +80,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
             <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} edit={() => setEditing(true)} />
             {pickedNode && (
               <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
-                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} />
+                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} />
               </div>
             )}
           </div>
@@ -254,7 +254,7 @@ export function ScriptText({ data }: { data: any }) {
   );
 }
 
-function NodeCard({ node, act, openHistory, close, own, edit }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void }) {
+function NodeCard({ node, act, openHistory, close, own, edit, script, reload }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void; script?: Node; reload?: () => Promise<void> }) {
   const { t } = useT();
   const [note, setNote] = useState('');
   const busy = node.status === 'queued' || node.status === 'running';
@@ -270,6 +270,8 @@ function NodeCard({ node, act, openHistory, close, own, edit }: { node: Node; ac
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
       {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}
       {node.free && <p className="text-sm whitespace-pre-wrap text-dim">{node.free.prompt}</p>}
+      {/* In the detail panel the words of the script behind this node can be changed in place, once the script is settled. */}
+      {script && reload && hasEntry(node) && script.status === 'confirmed' && <EntryEditor key={node.id + ':' + script.version?.id} node={node} script={script} done={reload} />}
       {node.own && <p className="text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</p>}
       {node.status === 'stale' && <p className="text-xs text-warn">{t('node.staleHint')}</p>}
       {node.error && <p className="text-xs text-err">{node.error}</p>}
