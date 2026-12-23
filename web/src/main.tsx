@@ -1,13 +1,14 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { BadgeCheck, Coins, FolderOpen, Globe, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sparkles } from 'lucide-react';
+import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { ApiError, api, type Config, type Me } from './api';
 import { LANGS, setLang, useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
-import { ListPage } from './pages/list';
+import { ListPage, ProjectsPage } from './pages/list';
 import { ProjectPage } from './pages/project';
 import { Link, Router, match, usePath } from './router';
-import { Button, inputClass } from './ui';
+import { Button, cx, inputClass } from './ui';
 
 /** What to show a person when a call fails. */
 export function errorText(e: unknown, t: T, has: (k: string) => k is Key): string {
@@ -79,33 +80,79 @@ function App() {
   if (!me || !config) return null;
 
   const project = match('/p/:id', path);
+  const langs = (
+    <div className="flex rounded-full bg-soft p-0.5">
+      {LANGS.map((l) => (
+        <button key={l.id} type="button" onClick={() => setLang(l.id)} className={'h-7 flex-1 rounded-full px-2.5 text-xs ' + (lang === l.id ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{l.label}</button>
+      ))}
+    </div>
+  );
+  if (!me.user) {
+    return (
+      <div className="flex h-full flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-4 px-4"><span className="text-base font-semibold">{t('app.name')}</span><div className="flex-1" />{langs}</header>
+        <main className="min-h-0 flex-1"><SignIn config={config} done={load} /></main>
+      </div>
+    );
+  }
   return (
-    <div className="flex h-full flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-4 border-b border-line bg-panel px-4">
-        <Link to="/" className="text-base font-semibold">{t('app.name')}</Link>
-        <div className="flex-1" />
-        {me.admin && <Link to="/admin" className={'rounded-full px-3 py-1 text-sm ' + (path.startsWith('/admin') ? 'bg-pri-s text-pri' : 'text-dim hover:text-ink')}>{t('app.admin')}</Link>}
-        {me.user && me.balance && (
-          <div className="text-sm text-dim">
-            {t('app.credits')} <span className="font-semibold text-ink">{me.balance.free.toLocaleString()}</span>
-            {me.balance.held > 0 && <span className="ml-2 text-mute">{t('app.held', { n: me.balance.held })}</span>}
-          </div>
-        )}
-        {me.user && config.devLogin && <Button size="sm" onClick={() => void api('/dev/topup', { amount: 1000 }).then(load)}>{t('app.testCredits')}</Button>}
-        <div className="flex rounded-full bg-soft p-0.5">
-          {LANGS.map((l) => (
-            <button key={l.id} type="button" onClick={() => setLang(l.id)} className={'h-7 rounded-full px-2.5 text-xs ' + (lang === l.id ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{l.label}</button>
-          ))}
-        </div>
-        {me.user && <Button size="sm" kind="ghost" onClick={() => void api('/session', undefined, 'DELETE').then(load)}>{t('app.signOut')}</Button>}
-      </header>
-      <main className="min-h-0 flex-1">
-        {!me.user ? <SignIn config={config} done={load} />
-          : me.admin && path.startsWith('/admin') ? <AdminPage />
+    <div className="flex h-full">
+      <Side me={me} config={config} path={path} narrow={!!project} langs={langs} reload={load} />
+      <main className="min-h-0 min-w-0 flex-1">
+        {me.admin && path.startsWith('/admin') ? <AdminPage />
           : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} />
+          : path === '/projects' ? <ProjectsPage />
           : <ListPage config={config} />}
       </main>
     </div>
+  );
+}
+
+/**
+ * The menu down the left side: where one can go, and at the foot the credits, the language and the way out.
+ * It can be folded to a strip of icons, and is always folded on a project's page, where the canvas needs the room.
+ */
+function Side({ me, config, path, narrow, langs, reload }: { me: Me; config: Config; path: string; narrow: boolean; langs: ReactNode; reload: () => void }) {
+  const { t, lang } = useT();
+  const [folded, setFolded] = useState(() => localStorage.getItem('video.menu') === 'folded');
+  const small = narrow || folded;
+  const fold = () => setFolded((f) => { localStorage.setItem('video.menu', f ? 'open' : 'folded'); return !f; });
+  const row = 'flex h-10 items-center gap-3 rounded-xl text-sm ' + (small ? 'w-10 justify-center' : 'px-3');
+  const item = (to: string | null, icon: ReactNode, label: string, on = false) => to
+    ? <Link key={label} to={to} title={small ? label : undefined} className={cx(row, on ? 'bg-pri-s text-ink' : 'text-dim hover:bg-soft hover:text-ink')}><span className={on ? 'text-pri' : ''}>{icon}</span>{!small && <span className="truncate">{label}</span>}</Link>
+    // Not built yet: named, so that one can see what is coming, but not a link.
+    : <div key={label} aria-disabled="true" title={small ? `${label}（${t('nav.soon')}）` : undefined} className={cx(row, 'cursor-default text-mute')}>{icon}{!small && <><span className="min-w-0 flex-1 truncate">{label}</span><span className="rounded-full bg-soft px-2 py-0.5 text-[10px]">{t('nav.soon')}</span></>}</div>;
+  const next = LANGS[(LANGS.findIndex((l) => l.id === lang) + 1) % LANGS.length];
+  return (
+    <nav aria-label={t('nav.menu')} className={cx('flex shrink-0 flex-col gap-1 border-r border-line bg-panel py-3 transition-[width]', small ? 'w-[60px] items-center px-2.5' : 'w-56 px-3')}>
+      <div className={cx('mb-2 flex h-10 items-center', small ? 'justify-center' : 'gap-2 px-1')}>
+        {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><Sparkles size={18} className="text-pri" />{t('app.name')}</Link>}
+        {!narrow && <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
+        {narrow && <Link to="/" title={t('app.name')} className="inline-flex h-9 w-9 items-center justify-center text-pri"><Sparkles size={18} /></Link>}
+      </div>
+      {item('/', <Plus size={17} />, t('nav.new'), path === '/')}
+      {item('/projects', <FolderOpen size={17} />, t('nav.projects'), path === '/projects' || path.startsWith('/p/'))}
+      {item(null, <Images size={17} />, t('nav.assets'))}
+      {item(null, <LayoutTemplate size={17} />, t('nav.templates'))}
+      {item(null, <Coins size={17} />, t('nav.credits'))}
+      <div className="flex-1" />
+      {me.balance && (small
+        ? <div title={`${t('app.credits')} ${me.balance.free.toLocaleString()}`} className="flex w-10 flex-col items-center text-[10px] leading-tight text-dim"><BadgeCheck size={15} className="text-pri" /><span className="font-semibold text-ink">{me.balance.free >= 10000 ? Math.floor(me.balance.free / 1000) + 'k' : me.balance.free}</span></div>
+        : (
+          <div className="rounded-xl bg-soft/60 px-3 py-2 text-sm">
+            <div className="text-xs text-dim">{t('app.credits')}</div>
+            <div className="text-lg font-semibold">{me.balance.free.toLocaleString()}</div>
+            {me.balance.held > 0 && <div className="text-xs text-mute">{t('app.held', { n: me.balance.held })}</div>}
+            {config.devLogin && <Button size="sm" className="mt-2 w-full" onClick={() => void api('/dev/topup', { amount: 1000 }).then(reload)}>{t('app.testCredits')}</Button>}
+          </div>
+        ))}
+      {small
+        ? <button type="button" onClick={() => setLang(next.id)} title={`${LANGS.find((l) => l.id === lang)?.label} → ${next.label}`} aria-label={`${LANGS.find((l) => l.id === lang)?.label} → ${next.label}`} className={cx(row, 'text-dim hover:bg-soft hover:text-ink')}><Globe size={17} /></button>
+        : <div className="mt-2">{langs}</div>}
+      {me.admin && item('/admin', <ShieldCheck size={17} />, t('app.admin'), path.startsWith('/admin'))}
+      <button type="button" onClick={() => void api('/session', undefined, 'DELETE').then(reload)} title={small ? t('app.signOut') : undefined} aria-label={t('app.signOut')} className={cx(row, 'text-dim hover:bg-soft hover:text-ink')}><LogOut size={17} />{!small && <span className="min-w-0 flex-1 truncate text-left">{t('app.signOut')}</span>}</button>
+      {!small && <div className="truncate px-3 text-[11px] text-mute">{me.user?.email}</div>}
+    </nav>
   );
 }
 

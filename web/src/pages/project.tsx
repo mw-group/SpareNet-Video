@@ -62,7 +62,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center gap-4 border-b border-line px-6 py-3">
           <div className="min-w-0 flex-1">
-            <Link to="/" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
+            <Link to="/projects" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
             <h1 className="truncate text-lg font-semibold">{view.project.title}</h1>
             <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s · {view.project.idea}</p>
           </div>

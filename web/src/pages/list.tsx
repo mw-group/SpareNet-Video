@@ -1,6 +1,6 @@
 // The start page: the box that starts a new film, and the user's projects as a wall of cover cards.
 
-import { ArrowRight, Check, Clapperboard, Play, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Clapperboard, Play, Search, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, type Config, type ProjectLine } from '../api';
 import { useT, type Key, type Lang } from '../i18n';
@@ -133,14 +133,49 @@ export function ListPage({ config }: { config: Config }) {
           </form>
 
           <div className="mt-14 mb-4 flex items-baseline gap-3">
-            <h2 className="text-lg font-semibold">{t('list.title')}</h2>
-            {!!projects?.length && <span className="text-sm text-mute">{projects.length}</span>}
+            <h2 className="text-lg font-semibold">{t('list.recent')}</h2>
+            <div className="flex-1" />
+            {!!projects?.length && <Link to="/projects" className="inline-flex items-center gap-1 text-sm text-dim hover:text-ink">{t('list.all', { n: projects.length })}<ArrowRight size={13} aria-hidden /></Link>}
           </div>
           {projects && !projects.length && <p className="rounded-2xl border border-dashed border-line px-6 py-12 text-center text-sm text-mute">{t('list.empty')}</p>}
           <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {projects?.map((p) => <li key={p.id}><ProjectCard p={p} /></li>)}
+            {projects?.slice(0, RECENT).map((p) => <li key={p.id}><ProjectCard p={p} /></li>)}
           </ul>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** How many projects the start page shows; the rest are on the page of all projects. */
+const RECENT = 8;
+
+/** Every project of the user, to look through and search by title. */
+export function ProjectsPage() {
+  const { t } = useT();
+  const [projects, setProjects] = useState<ProjectLine[] | null>(null);
+  const [find, setFind] = useState('');
+  useEffect(() => { void api<{ projects: ProjectLine[] }>('/projects').then((r) => setProjects(r.projects)); }, []);
+  const words = find.trim().toLowerCase();
+  const shown = projects?.filter((p) => !words || p.title.toLowerCase().includes(words));
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-7xl px-6 py-8">
+        <div className="mb-6 flex flex-wrap items-center gap-4">
+          <h1 className="text-2xl font-semibold">{t('nav.projects')}</h1>
+          {!!projects?.length && <span className="text-sm text-mute">{projects.length}</span>}
+          <div className="flex-1" />
+          <label className="relative w-72 max-w-full">
+            <Search size={15} aria-hidden className="absolute top-1/2 left-3 -translate-y-1/2 text-mute" />
+            <input className={cx(inputClass, 'pl-9')} type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('list.search')} aria-label={t('list.search')} />
+          </label>
+          <Link to="/" className="inline-flex h-10 items-center gap-2 rounded-full bg-pri px-4 text-sm font-medium text-pri-ink hover:brightness-110"><Clapperboard size={16} aria-hidden />{t('nav.new')}</Link>
+        </div>
+        {projects && !projects.length && <p className="rounded-2xl border border-dashed border-line px-6 py-12 text-center text-sm text-mute">{t('list.empty')}</p>}
+        {!!projects?.length && shown && !shown.length && <p className="py-12 text-center text-sm text-mute">{t('list.noMatch')}</p>}
+        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {shown?.map((p) => <li key={p.id}><ProjectCard p={p} /></li>)}
+        </ul>
       </div>
     </div>
   );
