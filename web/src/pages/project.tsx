@@ -74,7 +74,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
 
         {mode === 'canvas' ? (
           <div className="relative min-h-0 flex-1">
-            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} />
+            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} />
             {pickedNode && (
               <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
                 <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} />

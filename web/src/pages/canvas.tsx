@@ -1,106 +1,263 @@
-// The project as a canvas: every node is a card, every line says "this was made from that". Cards can
-// be dragged, the canvas panned and zoomed; where a card was put is remembered on the server. A card
-// that was never moved sits where the automatic layout puts it, column by column in the order of work.
+// The project as a canvas. Every node is a card that shows what it holds without being opened: the
+// script as text, a character with its description, a shot with what happens in it, clips that play in
+// place. Cards stand in blocks in the order of work: script, characters and places, shots, final film.
+// Cards can be dragged, the canvas panned and zoomed; where a card was put is remembered on the server.
 
 import { Background, Controls, Handle, MiniMap, Position, ReactFlow, type Edge, type Node as FlowNode, type NodeChangeset, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Loader2, Wand2 } from 'lucide-react';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Loader2, RefreshCw, Wand2 } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type Node, type Status } from '../api';
 import { useT, type Key } from '../i18n';
-import { Pill, cx } from '../ui';
+import { Button, Pill, cx } from '../ui';
 import { Picture, TONE } from './project';
 
-const CARD = { width: 240, height: 196 };
-const GAP = { x: 90, y: 28 };
+interface ScriptData {
+  title?: string;
+  characters?: { id: string; name: string; look: string; voice: string }[];
+  scenes?: { id: string; name: string; look: string }[];
+  shots?: { id: string; seconds: number; scene: string; characters: string[]; picture: string; camera: string; lines: { who: string; text: string }[]; sound: string; caption: string }[];
+}
+
+// Every kind of card has its own fixed size, so the canvas can lay everything out without measuring.
+const SIZE: Record<string, { w: number; h: number }> = {
+  script: { w: 440, h: 640 },
+  character_design: { w: 300, h: 450 }, character_turn: { w: 360, h: 300 }, character_faces: { w: 360, h: 300 },
+  scene_main: { w: 360, h: 400 }, scene_views: { w: 360, h: 300 },
+  board: { w: 360, h: 440 }, shot: { w: 360, h: 400 },
+  music: { w: 360, h: 190 }, final: { w: 600, h: 500 },
+};
+const sizeOf = (kind: string) => SIZE[kind] ?? { w: 320, h: 300 };
+const GAP = 40;
+const BLOCK = 140;
+/** Room above a row of cards for the title of its block. */
+const TITLE = 60;
+
+interface Placed { at: Map<string, { x: number; y: number }>; titles: { id: string; step: string; x: number; y: number }[] }
 
 /**
- * Where every node goes when nobody has moved it: a node stands one column to the right of the last
- * thing it was made from, and each column is centred on the same middle line.
+ * Where every card goes when nobody has moved it. A character is one row (design, three views,
+ * expressions), a place is one row, and the shots run left to right in the order they are shown, each
+ * with its opening frame above its clip.
  */
-export function autoLayout(nodes: Node[]): Map<string, { x: number; y: number }> {
-  const byKey = new Map(nodes.map((n) => [n.key, n]));
-  const depth = new Map<string, number>();
-  const depthOf = (n: Node): number => {
-    const known = depth.get(n.key);
-    if (known !== undefined) return known;
-    depth.set(n.key, 0);
-    const d = n.needs.length ? 1 + Math.max(...n.needs.map((k) => (byKey.get(k) ? depthOf(byKey.get(k)!) : -1))) : 0;
-    depth.set(n.key, d);
-    return d;
+export function autoLayout(nodes: Node[]): Placed {
+  const at = new Map<string, { x: number; y: number }>();
+  const titles: Placed['titles'] = [];
+  const of = (kind: string) => nodes.filter((n) => n.kind === kind);
+  const find = (key: string) => nodes.find((n) => n.key === key);
+  let x = 0;
+
+  const script = of('script')[0];
+  if (script) { at.set(script.id, { x, y: 0 }); titles.push({ id: 'script', step: 'script', x, y: -TITLE }); x += SIZE.script.w + BLOCK; }
+
+  // Characters, then places: one row each.
+  let y = 0;
+  let wide = 0;
+  const row = (keys: string[]) => {
+    let rx = x;
+    let tall = 0;
+    for (const key of keys) {
+      const n = find(key);
+      if (!n) continue;
+      at.set(n.id, { x: rx, y });
+      rx += sizeOf(n.kind).w + GAP;
+      tall = Math.max(tall, sizeOf(n.kind).h);
+    }
+    wide = Math.max(wide, rx - GAP - x);
+    y += tall + GAP;
   };
-  const columns = new Map<number, Node[]>();
-  for (const n of nodes) {
-    const d = depthOf(n);
-    columns.set(d, [...(columns.get(d) ?? []), n]);
+  const designs = of('character_design');
+  if (designs.length) titles.push({ id: 'characters', step: 'characters', x, y: y - TITLE });
+  for (const d of designs) { const [, id] = d.key.split(':'); row([d.key, `char:${id}:turn`, `char:${id}:faces`]); }
+  const places = of('scene_main');
+  if (places.length) { if (designs.length) y += TITLE; titles.push({ id: 'scenes', step: 'scenes', x, y: y - TITLE }); }
+  for (const p of places) { const [, id] = p.key.split(':'); row([p.key, `scene:${id}:views`]); }
+  if (wide) x += wide + BLOCK;
+
+  // Shots in the order they are shown.
+  const boards = of('board');
+  if (boards.length) {
+    const below = SIZE.board.h + GAP + TITLE;
+    titles.push({ id: 'storyboard', step: 'storyboard', x, y: -TITLE }, { id: 'videos', step: 'videos', x, y: below - TITLE });
+    for (const b of boards) {
+      const [, id] = b.key.split(':');
+      at.set(b.id, { x, y: 0 });
+      const clip = find(`shot:${id}:video`);
+      if (clip) at.set(clip.id, { x, y: below });
+      x += SIZE.board.w + GAP;
+    }
+    x += BLOCK - GAP;
   }
-  const out = new Map<string, { x: number; y: number }>();
-  for (const [d, list] of columns) {
-    const total = list.length * CARD.height + (list.length - 1) * GAP.y;
-    list.forEach((n, i) => out.set(n.id, { x: d * (CARD.width + GAP.x), y: i * (CARD.height + GAP.y) - total / 2 }));
-  }
-  return out;
+
+  const final = of('final')[0];
+  const music = of('music')[0];
+  if (final) { at.set(final.id, { x, y: 0 }); titles.push({ id: 'final', step: 'final', x, y: -TITLE }); }
+  if (music) { const my = final ? SIZE.final.h + GAP + TITLE : 0; at.set(music.id, { x, y: my }); titles.push({ id: 'sound', step: 'sound', x, y: my - TITLE }); }
+
+  // Anything this layout does not know yet goes in a row under the script.
+  let ox = 0;
+  for (const n of nodes) if (!at.has(n.id)) { at.set(n.id, { x: ox, y: SIZE.script.h + BLOCK }); ox += sizeOf(n.kind).w + GAP; }
+  return { at, titles };
 }
 
 const LINE: Record<Status, string> = { waiting: 'var(--line)', ready: 'var(--line)', queued: 'var(--warn)', running: 'var(--warn)', review: 'var(--pri)', confirmed: 'var(--ok)', failed: 'var(--err)', stale: 'var(--warn)' };
 
-type CardData = { node: Node; picked: boolean };
+type Act = (path: string, body?: unknown) => Promise<void>;
+type CardData = { node: Node; picked: boolean; script: ScriptData | null; act: Act };
+
+/** A label with its text, for the small facts under a picture. */
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="text-xs leading-snug"><span className="text-mute">{label}　</span><span className="text-dim">{children}</span></div>;
+}
+
+/** What a card says about its node besides the picture: taken from the script, never asked from the server again. */
+function Words({ node, script }: { node: Node; script: ScriptData | null }) {
+  const { t } = useT();
+  const [, id] = node.key.split(':');
+  const name = (who: string) => script?.characters?.find((c) => c.id === who)?.name ?? who;
+  if (node.kind === 'script') {
+    const s = node.version?.data as ScriptData | undefined;
+    if (!s?.shots) return null;
+    return (
+      <div className="nowheel min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+        <div className="text-xs text-mute">{t('canvas.shots', { n: s.shots.length, seconds: s.shots.reduce((n, k) => n + k.seconds, 0) })} · {(s.characters ?? []).map((c) => c.name).join('、')}</div>
+        {s.shots.map((k, i) => (
+          <div key={k.id} className="rounded-lg bg-soft/60 px-2.5 py-2">
+            <div className="text-xs text-mute">{t('node.shotLine', { n: i + 1, seconds: k.seconds, scene: s.scenes?.find((x) => x.id === k.scene)?.name ?? k.scene })}</div>
+            <div className="mt-0.5 text-[13px] leading-snug">{k.picture}</div>
+            {k.lines.map((l, j) => <div key={j} className="text-[13px] leading-snug text-dim">{name(l.who)}：{l.text}</div>)}
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (node.kind === 'character_design') {
+    const c = script?.characters?.find((x) => x.id === id);
+    if (!c) return null;
+    return <div className="nowheel min-h-0 flex-1 space-y-1 overflow-y-auto pr-1"><Fact label={t('canvas.look')}>{c.look}</Fact>{c.voice && <Fact label={t('canvas.voice')}>{c.voice}</Fact>}</div>;
+  }
+  if (node.kind === 'scene_main') {
+    const s = script?.scenes?.find((x) => x.id === id);
+    if (!s) return null;
+    return <div className="nowheel min-h-0 flex-1 overflow-y-auto pr-1"><Fact label={t('canvas.look')}>{s.look}</Fact></div>;
+  }
+  if (node.kind === 'board' || node.kind === 'shot') {
+    const k = script?.shots?.find((x) => x.id === id);
+    if (!k) return null;
+    return (
+      <div className="nowheel min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+        <div className="text-xs text-mute">{k.seconds}s · {script?.scenes?.find((x) => x.id === k.scene)?.name ?? k.scene}{k.characters.length ? ' · ' + k.characters.map(name).join('、') : ''}</div>
+        {node.kind === 'board' && <div className="text-[13px] leading-snug">{k.picture}</div>}
+        {node.kind === 'board' && k.camera && <Fact label={t('canvas.camera')}>{k.camera}</Fact>}
+        {k.lines.map((l, j) => <div key={j} className="text-[13px] leading-snug text-dim">{name(l.who)}：{l.text}</div>)}
+        {node.kind === 'shot' && k.sound && <Fact label={t('canvas.sound')}>{k.sound}</Fact>}
+      </div>
+    );
+  }
+  if (node.kind === 'final' && script?.shots) {
+    return <div className="text-xs text-mute">{t('canvas.shots', { n: script.shots.length, seconds: script.shots.reduce((n, k) => n + k.seconds, 0) })}</div>;
+  }
+  return null;
+}
+
+/** The picture, clip or sound of a card. Clips and sound play right here. */
+function Media({ node }: { node: Node }) {
+  const v = node.version;
+  if (!v?.file) return null;
+  const tall = node.kind === 'character_design' ? 'h-[210px]' : node.kind === 'final' ? 'h-[330px]' : node.kind === 'music' ? 'h-[64px]' : 'h-[190px]';
+  if (v.mime?.startsWith('audio/')) return <audio className="nodrag w-full shrink-0" src={v.file} controls preload="none" />;
+  if (v.mime?.startsWith('video/')) return <video className={cx('nodrag w-full shrink-0 rounded-lg bg-black object-contain', tall)} src={v.file + '#t=0.1'} controls playsInline preload="metadata" />;
+  return <img className={cx('w-full shrink-0 rounded-lg bg-black/30 object-contain', tall)} src={v.file} alt="" loading="lazy" draggable={false} />;
+}
 
 const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
   const { t } = useT();
-  const { node, picked } = data;
+  const { node, picked, script, act } = data;
+  const { w, h } = sizeOf(node.kind);
   const busy = node.status === 'queued' || node.status === 'running';
-  const script = node.kind === 'script' ? (node.version?.data as { shots?: { seconds: number }[] } | undefined) : undefined;
+  const made = !!node.version;
+  const v = node.version;
+  // A press on a button must not also count as a click on the card.
+  const press = (path: string, body?: unknown) => (e: React.MouseEvent) => { e.stopPropagation(); void act(path, body); };
   return (
-    <div style={{ width: CARD.width, height: CARD.height }}
-      className={cx('flex flex-col gap-2 rounded-xl border bg-card p-2.5 text-ink', picked ? 'border-pri ring-2 ring-pri/40' : node.status === 'stale' ? 'border-warn/60' : node.status === 'failed' ? 'border-err/60' : 'border-line')}>
-      <Handle type="target" position={Position.Left} isConnectable={false} className="!border-0 !bg-line" />
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{t(('kind.' + node.kind) as Key, { title: node.title })}</span>
+    <div style={{ width: w, height: h }}
+      className={cx('flex flex-col gap-2 rounded-xl border bg-card p-3 text-ink', picked ? 'border-pri ring-2 ring-pri/40' : node.status === 'stale' ? 'border-warn/60' : node.status === 'failed' ? 'border-err/60' : 'border-line')}>
+      <Handle id="l" type="target" position={Position.Left} isConnectable={false} className="!border-0 !bg-line" />
+      <Handle id="t" type="target" position={Position.Top} isConnectable={false} className="!border-0 !bg-line" />
+      <div className="flex shrink-0 items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(('kind.' + node.kind) as Key, { title: node.title })}</span>
         <Pill tone={TONE[node.status]}>{busy && <Loader2 size={12} className="mr-1 animate-spin" />}{t(('status.' + node.status) as Key)}</Pill>
       </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-lg bg-soft/50 text-xs text-mute">
-        {script?.shots ? <span className="px-3 text-center text-sm text-dim">{t('canvas.shots', { n: script.shots.length, seconds: script.shots.reduce((s, k) => s + k.seconds, 0) })}</span>
-          : node.version?.file ? <Thumb node={node} />
-          : node.error ? <span className="px-3 text-center text-err">{node.error.slice(0, 80)}</span>
-          : busy ? <Loader2 size={20} className="animate-spin text-pri" /> : null}
+      {made ? <Media node={node} /> : (
+        <div className="flex h-[120px] shrink-0 items-center justify-center rounded-lg bg-soft/50 text-xs text-mute">
+          {busy ? <Loader2 size={22} className="animate-spin text-pri" /> : t(('status.' + node.status) as Key)}
+        </div>
+      )}
+      <Words node={node} script={script} />
+      {node.error && <p className="shrink-0 text-xs text-err">{node.error.slice(0, 140)}</p>}
+      <div className="mt-auto shrink-0 space-y-1.5">
+        {v?.note && <div className="line-clamp-2 text-xs text-warn">{t('msg.note', { note: v.note })}</div>}
+        {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: v.cost })} · {v.model}</div>}
+        {!busy && node.status !== 'waiting' && node.status !== 'confirmed' && (
+          <div className="nodrag flex flex-wrap gap-1.5">
+            {node.price !== null && (node.status === 'ready' || node.status === 'failed' || node.status === 'stale') && (
+              <Button size="sm" kind={made ? 'soft' : 'primary'} onClick={press(`/nodes/${node.id}/run`, {})}>{made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: node.price })}</Button>
+            )}
+            {(node.status === 'review' || node.status === 'stale') && made && (
+              <Button size="sm" kind="primary" onClick={press(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
+            )}
+          </div>
+        )}
       </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} className="!border-0 !bg-line" />
+      <Handle id="r" type="source" position={Position.Right} isConnectable={false} className="!border-0 !bg-line" />
+      <Handle id="b" type="source" position={Position.Bottom} isConnectable={false} className="!border-0 !bg-line" />
     </div>
   );
 });
 
-/** A still for the card: a clip shows its first frame and does not play here. */
-function Thumb({ node }: { node: Node }) {
-  const v = node.version!;
-  if (v.mime?.startsWith('video/')) return <video className="h-full w-full object-contain" src={v.file + '#t=0.1'} preload="metadata" muted playsInline />;
-  if (v.mime?.startsWith('audio/')) return <span>♪</span>;
-  return <Picture version={v} />;
-}
+/** The name of a block of cards, standing above it. */
+const Title = memo(function Title({ data }: NodeProps<FlowNode<{ text: string }>>) {
+  return <div className="pointer-events-none text-2xl font-semibold whitespace-nowrap text-dim">{data.text}</div>;
+});
 
-const TYPES = { card: Card };
-const HANDLES = [
-  { type: 'target' as const, position: Position.Left, x: 0, y: CARD.height / 2, width: 1, height: 1 },
-  { type: 'source' as const, position: Position.Right, x: CARD.width, y: CARD.height / 2, width: 1, height: 1 },
-];
+const TYPES = { card: Card, title: Title };
+const handlesOf = (kind: string) => {
+  const { w, h } = sizeOf(kind);
+  return [
+    { id: 'l', type: 'target' as const, position: Position.Left, x: 0, y: h / 2, width: 1, height: 1 },
+    { id: 't', type: 'target' as const, position: Position.Top, x: w / 2, y: 0, width: 1, height: 1 },
+    { id: 'r', type: 'source' as const, position: Position.Right, x: w, y: h / 2, width: 1, height: 1 },
+    { id: 'b', type: 'source' as const, position: Position.Bottom, x: w / 2, y: h, width: 1, height: 1 },
+  ];
+};
 
-export function Canvas({ projectId, nodes, picked, pick }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void }) {
+export function Canvas({ projectId, nodes, picked, pick, act }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act }) {
   const { t } = useT();
   // Positions being dragged right now. They win over what the server last said until the drag is saved.
   const [moved, setMoved] = useState<Map<string, { x: number; y: number }>>(new Map());
   const [reset, setReset] = useState(false);
-  const auto = useMemo(() => autoLayout(nodes), [nodes]);
+  // The layout depends on which nodes there are, not on their state: it is worked out again only when a node comes or goes.
+  const shape = nodes.map((n) => n.id + n.kind).join(',');
+  const auto = useMemo(() => autoLayout(nodes), [shape]); // eslint-disable-line react-hooks/exhaustive-deps
+  const script = (nodes.find((n) => n.kind === 'script')?.version?.data ?? null) as ScriptData | null;
+  const acting = useRef(act);
+  acting.current = act;
+  const stable = useCallback<Act>((path, body) => acting.current(path, body), []);
 
   // Nodes come and go when the script changes: forget local positions of nodes that no longer exist.
-  const ids = nodes.map((n) => n.id).join(',');
-  useEffect(() => { setMoved((m) => new Map([...m].filter(([id]) => ids.includes(id)))); }, [ids]);
+  useEffect(() => { setMoved((m) => new Map([...m].filter(([id]) => shape.includes(id)))); }, [shape]);
+  // Once any card has a place of its own, the block titles would stand over the wrong cards, so they are shown for the automatic layout only.
+  const free = !reset && (moved.size > 0 || nodes.some((n) => n.at));
 
-  const flowNodes = useMemo<FlowNode<CardData>[]>(() => nodes.map((n) => ({
-    id: n.id, type: 'card', position: moved.get(n.id) ?? (reset ? null : n.at) ?? auto.get(n.id) ?? { x: 0, y: 0 },
-    data: { node: n, picked: n.id === picked }, draggable: true, selectable: false, connectable: false,
-    // Size and line ends are given, not measured: every card is the same size, so the canvas can draw at once.
-    width: CARD.width, height: CARD.height, handles: HANDLES,
-  })), [nodes, moved, auto, picked, reset]);
+  const flowNodes = useMemo<FlowNode[]>(() => [
+    ...(free ? [] : auto.titles.map((x): FlowNode => ({ id: 'title:' + x.id, type: 'title', position: { x: x.x, y: x.y }, data: { text: t(('step.' + x.step) as Key) }, draggable: false, selectable: false, connectable: false, width: 300, height: 36 }))),
+    ...nodes.map((n): FlowNode => ({
+      id: n.id, type: 'card', position: moved.get(n.id) ?? (reset ? null : n.at) ?? auto.at.get(n.id) ?? { x: 0, y: 0 },
+      data: { node: n, picked: n.id === picked, script, act: stable }, draggable: true, selectable: false, connectable: false,
+      // Size and line ends are given, not measured, so the canvas can draw at once.
+      width: sizeOf(n.kind).w, height: sizeOf(n.kind).h, handles: handlesOf(n.kind),
+    })),
+  ], [nodes, moved, auto, picked, reset, script, stable, free, t]);
 
   const edges = useMemo<Edge[]>(() => {
     const byKey = new Map(nodes.map((n) => [n.key, n]));
@@ -110,20 +267,26 @@ export function Canvas({ projectId, nodes, picked, pick }: { projectId: string; 
       const busy = n.status === 'queued' || n.status === 'running';
       // A line is green once what it starts from is confirmed, amber while its end is being made or is out of date.
       const color = n.status === 'stale' || busy ? LINE[n.status] : from.status === 'confirmed' ? LINE.confirmed : LINE.waiting;
-      return [{ id: from.id + '>' + n.id, source: from.id, target: n.id, animated: busy, style: { stroke: color, strokeWidth: 1.5 }, focusable: false, selectable: false }];
+      // Lines stay faint so that the cards can be read; the ones of the card that is picked stand out.
+      const mine = picked === n.id || picked === from.id;
+      // A clip stands right under its opening frame, so that line runs straight down.
+      const down = from.kind === 'board' && n.kind === 'shot';
+      return [{ id: from.id + '>' + n.id, source: from.id, target: n.id, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', animated: busy,
+        style: { stroke: color, strokeWidth: mine ? 2.5 : 1.5, opacity: mine ? 1 : picked ? 0.1 : down ? 0.7 : 0.28 }, zIndex: mine ? 2 : 0, focusable: false, selectable: false }];
     }));
-  }, [nodes]);
+  }, [nodes, picked]);
 
   // The canvas reports a drag as a set of changes; applying it to the cards as they are now gives the new positions.
   const shown = useRef(flowNodes);
   shown.current = flowNodes;
-  const onNodesChange = useCallback((changes: NodeChangeset<FlowNode<CardData>>) => {
+  const onNodesChange = useCallback((changes: NodeChangeset<FlowNode>) => {
     const before = new Map(shown.current.map((n) => [n.id, n.position]));
-    const next = changes.applyTo(shown.current).filter((n) => { const p = before.get(n.id); return p && (p.x !== n.position.x || p.y !== n.position.y); });
+    const next = changes.applyTo(shown.current).filter((n) => { const p = before.get(n.id); return n.type === 'card' && p && (p.x !== n.position.x || p.y !== n.position.y); });
     if (next.length) setMoved((m) => { const out = new Map(m); for (const n of next) out.set(n.id, n.position); return out; });
   }, []);
 
   const save = useCallback((_: unknown, node: FlowNode) => {
+    if (node.type !== 'card') return;
     setReset(false);
     void api(`/projects/${projectId}/layout`, { places: [{ id: node.id, x: node.position.x, y: node.position.y }] }).catch(() => undefined);
   }, [projectId]);
@@ -136,8 +299,8 @@ export function Canvas({ projectId, nodes, picked, pick }: { projectId: string; 
 
   return (
     <ReactFlow nodes={flowNodes} edges={edges} nodeTypes={TYPES} onNodesChange={onNodesChange} onNodeDragStop={save}
-      onNodeClick={(_, n) => pick(n.id === picked ? null : n.id)} onPaneClick={() => pick(null)}
-      forceColorMode="dark" fitView fitViewOptions={{ padding: 0.15, maxZoom: 1 }} minZoom={0.15} maxZoom={2}
+      onNodeClick={(_, n) => { if (n.type === 'card') pick(n.id === picked ? null : n.id); }} onPaneClick={() => pick(null)}
+      forceColorMode="dark" fitView fitViewOptions={{ padding: 0.08, maxZoom: 1 }} minZoom={0.08} maxZoom={2}
       nodesConnectable={false} elementsSelectable={false} deleteKeyCode={null} proOptions={{ hideAttribution: false }}
       style={{ background: 'var(--bg)' }}>
       <Background color="var(--line)" gap={24} />
@@ -145,7 +308,7 @@ export function Canvas({ projectId, nodes, picked, pick }: { projectId: string; 
         <button type="button" className="react-flow__controls-button" onClick={tidy} title={t('canvas.tidy')} aria-label={t('canvas.tidy')}><Wand2 size={14} /></button>
       </Controls>
       <MiniMap pannable zoomable position="bottom-right" style={{ background: 'var(--panel)' }} maskColor="rgba(0,0,0,0.5)"
-        nodeColor={(n) => LINE[(n.data as CardData).node.status]} nodeStrokeWidth={0} />
+        nodeColor={(n) => (n.type === 'card' ? LINE[(n.data as CardData).node.status] : 'transparent')} nodeStrokeWidth={0} />
     </ReactFlow>
   );
 }
