@@ -159,3 +159,17 @@ create table if not exists video_own (
   prompt text not null default '',
   exact integer not null default 0
 );
+
+-- A node the user put on the canvas by hand: what it is made from in words, and for a clip how long it is.
+-- For a note the words are the note itself.
+create table if not exists video_free (
+  node_id text primary key references video_nodes(id),
+  prompt text not null,
+  seconds integer not null default 0
+);
+
+-- A clip of the user's own that goes into the final film, after the shot named (empty = before the first).
+create table if not exists video_extra (
+  node_id text primary key references video_nodes(id),
+  after text not null
+);

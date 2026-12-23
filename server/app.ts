@@ -5,7 +5,7 @@
 import type { Db } from './db.ts';
 import { admin } from './admin.ts';
 import type { Adapter, Capability } from './adapters.ts';
-import { ASPECTS, Problem, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -164,6 +164,24 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     const places = (await body()).places;
     if (!Array.isArray(places)) throw new Problem('bad_place');
     await placeNodes(deps, user.id, m[1], places.map((p) => ({ id: String(p?.id ?? ''), x: Number(p?.x), y: Number(p?.y) })));
+    return json({ ok: true });
+  }
+
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/(free|script-edit)$/))) {
+    if (m[2] === 'free') return json(await addFree(deps, user.id, m[1], await body()));
+    await editScript(deps, user.id, m[1], (await body()) as never);
+    return json({ ok: true });
+  }
+
+  if (post && (m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/(free|refs|extra|give|copy|remove)$/))) {
+    const [, node, what] = m;
+    const b = await body();
+    if (what === 'copy') return json(await copyNode(deps, user.id, node, b));
+    if (what === 'free') await editFree(deps, user.id, node, b);
+    if (what === 'refs') await linkRef(deps, user.id, node, b);
+    if (what === 'extra') await placeExtra(deps, user.id, node, b);
+    if (what === 'give') await givePicture(deps, user.id, node, b);
+    if (what === 'remove') await removeNode(deps, user.id, node);
     return json({ ok: true });
   }
 

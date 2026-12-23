@@ -104,6 +104,8 @@ export function expand(script: Script): NodeSpec[] {
 export const CAPABILITY: Record<string, Capability> = {
   script: 'text', character_design: 'image', character_turn: 'image', character_faces: 'image',
   scene_main: 'image', scene_views: 'image', board: 'image', shot: 'video', music: 'sound', final: 'compose',
+  // Nodes the user adds by hand. A note is not made by a model and has no entry.
+  free_image: 'image', free_video: 'video',
 };
 
 export interface Project { idea: string; style: string; aspect: string; seconds: number }

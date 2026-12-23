@@ -3,7 +3,7 @@
 // content of a node: that comes from a model through an adapter.
 // This file has no Node imports.
 
-import type { Adapters, Ask, Made, MadeFile } from './adapters.ts';
+import type { Adapters, Ask, Made, MadeFile, Ref } from './adapters.ts';
 import type { Db } from './db.ts';
 import { balanceOf, charge, hold, release, type Balance } from './ledger.ts';
 import { CAPABILITY, SCRIPT_KEY, STEPS, buildAsk, checkScript, expand, type Project, type Script, type Step, type Upstream } from './steps.ts';
@@ -78,7 +78,8 @@ async function nodeOf(env: Env, user: string, node: string): Promise<{ node: Nod
 }
 
 const nodesOf = (env: Env, project: string) => env.db.all<NodeRow>('select * from video_nodes where project_id = ? order by sort, key', project);
-const needsOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.on_id where d.node_id = ?', node);
+// In the order the links were made: for a node of the user's own that is the order of its reference pictures.
+const needsOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.on_id where d.node_id = ? order by d.rowid', node);
 const usersOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.node_id where d.on_id = ?', node);
 
 export async function createProject(env: Env, user: string, input: { idea?: unknown; style?: unknown; aspect?: unknown; seconds?: unknown }): Promise<string> {
@@ -134,8 +135,13 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
     up.set(n.key, { file: v?.file ?? null });
     if (n.version_id) uses[n.id] = n.version_id;
   }
+  if (!CAPABILITY[node.kind]) throw new Problem('not_makeable');
   const adapter = env.adapters[CAPABILITY[node.kind]];
-  const ask = buildAsk(node.key, node.kind, project, node.kind === 'script' ? null : await scriptOf(env, project.id), up, adapter.limits, note);
+  const free = isFree(node) ? await env.db.get<FreeRow>('select prompt, seconds from video_free where node_id = ?', node.id) : undefined;
+  const ask = free
+    ? freeAsk(node, project, free, needs, up, adapter.limits, note)
+    : buildAsk(node.key, node.kind, project, node.kind === 'script' ? null : await scriptOf(env, project.id), up, adapter.limits, note);
+  if (node.kind === 'final') await addExtras(env, node, ask, up);
   // A picture of the user's own, when the node has one: the model is shown it and told to follow it.
   const own = ask.capability === 'image' ? await env.db.get<{ file: string; prompt: string; exact: number }>('select file, prompt, exact from video_own where node_id = ?', node.id) : undefined;
   if (own && ask.refs.length >= adapter.limits.refs && adapter.limits.refs > 0) ask.refs.pop();
@@ -164,13 +170,16 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
 
 /** Kinds whose price is set per second of what is made; every other kind is priced per piece. */
 export const PER_SECOND = ['shot'];
+const PRICE_AS: Record<string, string> = { free_image: 'board', free_video: 'shot' };
 
 /** Credits for one request: what the people who run the service set for this kind of node, else the model's own price. */
 export async function priceOf(env: Env, kind: string, ask: Ask): Promise<number> {
-  const set = await env.db.get<{ value: string }>('select value from video_settings where key = ?', 'price.' + kind);
+  // A picture or clip of the user's own costs what a storyboard picture or a shot costs.
+  const as = PRICE_AS[kind] ?? kind;
+  const set = await env.db.get<{ value: string }>('select value from video_settings where key = ?', 'price.' + as);
   const unit = set ? Number(set.value) : NaN;
   if (!Number.isInteger(unit) || unit < 0) return env.adapters[ask.capability].price(ask);
-  return PER_SECOND.includes(kind) ? unit * (ask.seconds ?? 1) : unit;
+  return PER_SECOND.includes(as) ? unit * (ask.seconds ?? 1) : unit;
 }
 
 const RUNNABLE: Status[] = ['ready', 'review', 'confirmed', 'failed', 'stale'];
@@ -226,16 +235,9 @@ async function reconcile(env: Env, project: string, script: Script) {
   const have = new Map((await nodesOf(env, project)).map((n) => [n.key, n]));
   const wanted = new Set([SCRIPT_KEY, ...specs.map((s) => s.key)]);
   for (const [key, n] of have) {
-    if (wanted.has(key)) continue;
-    for (const j of await env.db.all<JobRow>(`select * from video_jobs where node_id = ? and status in ('queued', 'running')`, n.id)) await release(env.db, j.user_id, j.held, j.id, at(env));
-    await env.db.run('delete from video_deps where node_id = ? or on_id = ?', n.id, n.id);
-    await env.db.run('delete from video_jobs where node_id = ?', n.id);
-    await env.db.run('delete from video_versions where node_id = ?', n.id);
-    await env.db.run('delete from video_layout where node_id = ?', n.id);
-    await env.db.run('delete from video_auto where node_id = ?', n.id);
-    await env.db.run('delete from video_was where node_id = ?', n.id);
-    await env.db.run('delete from video_own where node_id = ?', n.id);
-    await env.db.run('delete from video_nodes where id = ?', n.id);
+    // What the user put on the canvas by hand is not the script's to take away.
+    if (wanted.has(key) || isFree(n)) continue;
+    await drop(env, n);
     have.delete(key);
   }
   for (const [i, s] of specs.entries()) {
@@ -253,6 +255,15 @@ async function reconcile(env: Env, project: string, script: Script) {
     await env.db.run('delete from video_deps where node_id = ?', node.id);
     for (const k of s.needs) await env.db.run('insert or ignore into video_deps (node_id, on_id) values (?, ?)', node.id, have.get(k)!.id);
   }
+  await linkExtras(env, project);
+}
+
+/** Takes a node away with everything kept about it. Credits set aside for work still open go back. */
+async function drop(env: Env, n: NodeRow) {
+  for (const j of await env.db.all<JobRow>(`select * from video_jobs where node_id = ? and status in ('queued', 'running')`, n.id)) await release(env.db, j.user_id, j.held, j.id, at(env));
+  await env.db.run('delete from video_deps where node_id = ? or on_id = ?', n.id, n.id);
+  for (const table of ['video_jobs', 'video_versions', 'video_layout', 'video_auto', 'video_was', 'video_own', 'video_free', 'video_extra']) await env.db.run(`delete from ${table} where node_id = ?`, n.id);
+  await env.db.run('delete from video_nodes where id = ?', n.id);
 }
 
 async function confirm(env: Env, node: NodeRow) {
@@ -394,12 +405,13 @@ export async function writeScript(env: Env, user: string, nodeId: string, data: 
   await settle(env, node.project_id);
 }
 
-async function addVersion(env: Env, node: NodeRow, made: Made, uses: Record<string, string>, model: string, cost: number, note: string): Promise<string> {
-  const file = made.file ? await env.files.put(made.file) : null;
+/** `kept` is a file that is stored already (a picture handed over from another node): it is used as it is, not stored twice. */
+async function addVersion(env: Env, node: NodeRow, made: Made, uses: Record<string, string>, model: string, cost: number, note: string, kept?: { file: string; mime: string | null }): Promise<string> {
+  const file = kept ? kept.file : made.file ? await env.files.put(made.file) : null;
   const last = await env.db.get<{ n: number | null }>('select max(n) n from video_versions where node_id = ?', node.id);
   const version = id();
   await env.db.run('insert into video_versions (id, node_id, n, data, file, mime, uses, model, cost, note, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    version, node.id, (last?.n ?? 0) + 1, JSON.stringify(made.data ?? {}), file, made.file?.mime ?? null, JSON.stringify(uses), model, cost, note, at(env));
+    version, node.id, (last?.n ?? 0) + 1, JSON.stringify(made.data ?? {}), file, kept ? kept.mime : made.file?.mime ?? null, JSON.stringify(uses), model, cost, note, at(env));
   await env.db.run('update video_nodes set version_id = ? where id = ?', version, node.id);
   await env.db.run('delete from video_was where node_id = ?', node.id);
   return version;
@@ -716,8 +728,8 @@ const COVER = ['board', 'scene_main', 'character_design'];
 
 export async function listProjects(env: Env, user: string) {
   const rows = await env.db.all<{ id: string; created_at: string }>(`select p.id, p.title, p.aspect, p.seconds, p.created_at,
-      (select count(*) from video_nodes n where n.project_id = p.id) nodes,
-      (select count(*) from video_nodes n where n.project_id = p.id and n.status = 'confirmed') confirmed,
+      (select count(*) from video_nodes n where n.project_id = p.id and n.step != 'free') nodes,
+      (select count(*) from video_nodes n where n.project_id = p.id and n.step != 'free' and n.status = 'confirmed') confirmed,
       (select max(v.created_at) from video_versions v join video_nodes n on n.id = v.node_id where n.project_id = p.id) made_at
     from video_projects p where p.user_id = ? order by p.created_at desc`, user);
   const out = [];
@@ -761,6 +773,8 @@ export async function view(env: Env, user: string, projectId: string) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const deps = await env.db.all<{ node_id: string; on_id: string }>('select d.node_id, d.on_id from video_deps d join video_nodes n on n.id = d.node_id where n.project_id = ?', projectId);
   const placed = new Map((await env.db.all<{ node_id: string; x: number; y: number }>('select l.node_id, l.x, l.y from video_layout l join video_nodes n on n.id = l.node_id where n.project_id = ?', projectId)).map((l) => [l.node_id, { x: l.x, y: l.y }]));
+  const frees = new Map((await env.db.all<FreeRow & { node_id: string }>('select f.* from video_free f join video_nodes n on n.id = f.node_id where n.project_id = ?', projectId)).map((f) => [f.node_id, { prompt: f.prompt, seconds: f.seconds }]));
+  const extras = new Map((await env.db.all<{ node_id: string; after: string }>('select e.* from video_extra e join video_nodes n on n.id = e.node_id where n.project_id = ?', projectId)).map((e) => [e.node_id, { after: e.after }]));
   const owns = new Map((await env.db.all<{ node_id: string; file: string; prompt: string; exact: number }>('select o.* from video_own o join video_nodes n on n.id = o.node_id where n.project_id = ?', projectId)).map((o) => [o.node_id, { file: o.file, prompt: o.prompt, exact: !!o.exact }]));
   const out = [];
   for (const n of nodes) {
@@ -776,6 +790,8 @@ export async function view(env: Env, user: string, projectId: string) {
       versions: count?.n ?? 0,
       at: placed.get(n.id) ?? null,
       own: owns.get(n.id) ?? null,
+      free: frees.get(n.id) ?? null,
+      extra: extras.get(n.id) ?? null,
       version: v ? { id: v.id, n: v.n, data: JSON.parse(v.data), file: v.file, mime: v.mime, model: v.model, cost: v.cost, note: v.note, created_at: v.created_at } : null,
     });
   }
@@ -806,4 +822,285 @@ export async function versionsOf(env: Env, user: string, nodeId: string) {
   const { node } = await nodeOf(env, user, nodeId);
   const rows = await env.db.all<VersionRow>('select * from video_versions where node_id = ? order by n desc', node.id);
   return rows.map((v) => ({ id: v.id, n: v.n, data: JSON.parse(v.data), file: v.file, mime: v.mime, model: v.model, cost: v.cost, note: v.note, created_at: v.created_at, current: v.id === node.version_id }));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The canvas by hand: changes to the script made node by node, and nodes of the user's own.
+// A node of the user's own ("free") is not in the script and no new script takes it away. It is made from
+// the user's words and from the pictures it is linked to, and it enters the film only when the user says so.
+
+interface FreeRow { prompt: string; seconds: number }
+export const FREE_KINDS = ['free_image', 'free_video', 'note'];
+const isFree = (n: { key: string }) => n.key.startsWith('free:');
+const short = () => crypto.randomUUID().slice(0, 8);
+const words = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+/** What a linked picture is called in a request. */
+function refLabel(n: NodeRow): string {
+  if (n.kind.startsWith('character_')) return `the character "${n.title}"`;
+  if (n.kind.startsWith('scene_')) return `the place "${n.title}"`;
+  if (n.kind === 'board') return `the opening frame of shot ${n.title}`;
+  return 'a reference picture';
+}
+
+function freeAsk(node: NodeRow, project: Project, free: FreeRow, needs: NodeRow[], up: Upstream, limits: { refs: number; seconds: number }, note: string): Ask {
+  const refs: Ref[] = [];
+  for (const n of needs) {
+    const file = up.get(n.key)?.file;
+    if (file && refs.length < limits.refs) refs.push({ file, label: refLabel(n) });
+  }
+  const named = refs.map((r, i) => `Picture ${i + 1} is ${r.label}.`).join(' ');
+  const extra = note ? ` Change asked for: ${note}` : '';
+  const base = { task: node.kind, aspect: project.aspect, refs };
+  if (node.kind === 'free_video') {
+    const seconds = Math.max(1, limits.seconds ? Math.min(free.seconds, limits.seconds) : free.seconds);
+    return { ...base, capability: 'video', seconds, prompt: `${named} ${free.prompt} No subtitles, captions or other text on screen.${extra}`.trim() };
+  }
+  return { ...base, capability: 'image', prompt: `${named} ${free.prompt}${extra}`.trim() };
+}
+
+/** The user's own clips that were put into the film take their places among the shots. */
+async function addExtras(env: Env, final: NodeRow, ask: Ask, up: Upstream) {
+  const rows = await env.db.all<{ key: string; after: string; seconds: number }>(
+    `select n.key, e.after, f.seconds from video_extra e join video_nodes n on n.id = e.node_id join video_free f on f.node_id = n.id where n.project_id = ? order by e.rowid`, final.project_id);
+  if (!rows.length) return;
+  const input = ask.input as { cuts: { shot: string; seconds: number; file: string | null; caption: string }[] };
+  const cut = (r: (typeof rows)[number]) => ({ shot: r.key, seconds: r.seconds, file: up.get(r.key)?.file ?? null, caption: '' });
+  const known = new Set(input.cuts.map((c) => c.shot));
+  const out = rows.filter((r) => r.after === '').map(cut);
+  for (const c of input.cuts) out.push(c, ...rows.filter((r) => r.after === c.shot).map(cut));
+  // A clip whose shot is gone from the script goes to the end.
+  out.push(...rows.filter((r) => r.after !== '' && !known.has(r.after)).map(cut));
+  input.cuts = out;
+}
+
+/** The final film needs every clip that was put into it. */
+async function linkExtras(env: Env, project: string) {
+  const final = await env.db.get<NodeRow>(`select * from video_nodes where project_id = ? and key = 'final'`, project);
+  if (!final) return;
+  await env.db.run(`delete from video_deps where node_id = ? and on_id in (select id from video_nodes where project_id = ? and step = 'free')`, final.id, project);
+  for (const e of await env.db.all<{ node_id: string }>('select e.node_id from video_extra e join video_nodes n on n.id = e.node_id where n.project_id = ? order by e.rowid', project)) {
+    await env.db.run('insert or ignore into video_deps (node_id, on_id) values (?, ?)', final.id, e.node_id);
+  }
+}
+
+/** What a node is made from has changed: what there is of it, and everything built on it, is out of date. */
+async function touch(env: Env, node: NodeRow) {
+  const now = await env.db.get<NodeRow>('select * from video_nodes where id = ?', node.id);
+  if (!now) return;
+  if (now.version_id && (now.status === 'review' || now.status === 'confirmed')) await env.db.run(`update video_nodes set status = 'stale' where id = ?`, now.id);
+  await markStale(env, now.id);
+}
+
+const idle = (n: NodeRow) => { if (n.status === 'queued' || n.status === 'running') throw new Problem('busy', 409); };
+
+/** A node of the user's own: a picture, a clip or a note, put where the user clicked. */
+export async function addFree(env: Env, user: string, projectId: string, input: { kind?: unknown; prompt?: unknown; seconds?: unknown; x?: unknown; y?: unknown }): Promise<{ id: string }> {
+  await projectOf(env, user, projectId);
+  const kind = String(input.kind ?? '');
+  if (!FREE_KINDS.includes(kind)) throw new Problem('bad_kind');
+  const prompt = words(input.prompt, 2000);
+  if (prompt.length < (kind === 'note' ? 1 : 2)) throw new Problem('bad_text');
+  const seconds = kind === 'free_video' ? Number(input.seconds ?? 5) : 0;
+  if (kind === 'free_video' && (!Number.isInteger(seconds) || seconds < 1 || seconds > 30)) throw new Problem('bad_length');
+  const count = (await env.db.get<{ n: number }>(`select count(*) n from video_nodes where project_id = ? and step = 'free'`, projectId))?.n ?? 0;
+  if (count >= 100) throw new Problem('too_many', 409);
+  const node = id();
+  // A note is never made, so there is nothing to wait for or to confirm.
+  await env.db.run(`insert into video_nodes (id, project_id, step, kind, key, title, status, sort) values (?, ?, 'free', ?, ?, '', ?, ?)`, node, projectId, kind, 'free:' + short(), kind === 'note' ? 'confirmed' : 'ready', 1000 + count);
+  await env.db.run('insert into video_free (node_id, prompt, seconds) values (?, ?, ?)', node, prompt, seconds);
+  const x = Number(input.x), y = Number(input.y);
+  if (Number.isFinite(x) && Number.isFinite(y)) await env.db.run('insert into video_layout (node_id, x, y) values (?, ?, ?)', node, Math.round(x), Math.round(y));
+  return { id: node };
+}
+
+/** New words, or a new length, for a node of the user's own. */
+export async function editFree(env: Env, user: string, nodeId: string, input: { prompt?: unknown; seconds?: unknown }): Promise<void> {
+  const { node } = await nodeOf(env, user, nodeId);
+  if (!isFree(node)) throw new Problem('not_free');
+  idle(node);
+  const prompt = words(input.prompt, 2000);
+  if (prompt.length < (node.kind === 'note' ? 1 : 2)) throw new Problem('bad_text');
+  const seconds = node.kind === 'free_video' ? Number(input.seconds ?? 5) : 0;
+  if (node.kind === 'free_video' && (!Number.isInteger(seconds) || seconds < 1 || seconds > 30)) throw new Problem('bad_length');
+  await env.db.run('update video_free set prompt = ?, seconds = ? where node_id = ?', prompt, seconds, node.id);
+  if (node.kind !== 'note') await touch(env, node);
+  await settle(env, node.project_id);
+}
+
+/** Links a picture to a node of the user's own as something to go by, or takes the link away. */
+export async function linkRef(env: Env, user: string, nodeId: string, input: { from?: unknown; remove?: unknown }): Promise<void> {
+  const { node } = await nodeOf(env, user, nodeId);
+  if (!isFree(node) || node.kind === 'note') throw new Problem('not_free');
+  idle(node);
+  const from = await env.db.get<NodeRow>('select * from video_nodes where id = ? and project_id = ?', String(input.from ?? ''), node.project_id);
+  if (!from || from.id === node.id || CAPABILITY[from.kind] !== 'image') throw new Problem('bad_ref');
+  if (input.remove === true) {
+    await env.db.run('delete from video_deps where node_id = ? and on_id = ?', node.id, from.id);
+  } else {
+    // No circles: the picture must not itself be made, however far up, from this node.
+    const seen = new Set<string>();
+    const walk = async (n: string): Promise<boolean> => {
+      if (n === node.id) return true;
+      if (seen.has(n)) return false;
+      seen.add(n);
+      for (const d of await needsOf(env, n)) if (await walk(d.id)) return true;
+      return false;
+    };
+    if (await walk(from.id)) throw new Problem('bad_ref');
+    if ((await needsOf(env, node.id)).length >= 8) throw new Problem('too_many', 409);
+    await env.db.run('insert or ignore into video_deps (node_id, on_id) values (?, ?)', node.id, from.id);
+  }
+  await touch(env, node);
+  // With a link to something not settled yet the node has to wait; settle() only looks at nodes not made so far.
+  await settle(env, node.project_id);
+}
+
+/** Puts a clip of the user's own into the final film after a shot (empty = at the very start), or takes it out. */
+export async function placeExtra(env: Env, user: string, nodeId: string, input: { after?: unknown; remove?: unknown }): Promise<void> {
+  const { node } = await nodeOf(env, user, nodeId);
+  if (node.kind !== 'free_video') throw new Problem('not_clip');
+  if (input.remove === true) await env.db.run('delete from video_extra where node_id = ?', node.id);
+  else {
+    const after = String(input.after ?? '');
+    const script = await scriptOf(env, node.project_id);
+    if (after && !script?.shots.some((k) => k.id === after)) throw new Problem('bad_place');
+    await env.db.run('insert into video_extra (node_id, after) values (?, ?) on conflict(node_id) do update set after = excluded.after', node.id, after);
+  }
+  await linkExtras(env, node.project_id);
+  const final = await env.db.get<NodeRow>(`select * from video_nodes where project_id = ? and key = 'final'`, node.project_id);
+  if (final) {
+    await touch(env, final);
+    // The film cannot be cut while one of its clips is not settled.
+    if (final.status === 'ready' && node.status !== 'confirmed') await env.db.run(`update video_nodes set status = 'waiting' where id = ?`, final.id);
+  }
+  await settle(env, node.project_id);
+}
+
+/** Hands the picture of one node to another node of the same project as its next version. Costs nothing. */
+export async function givePicture(env: Env, user: string, nodeId: string, input: { to?: unknown }): Promise<void> {
+  const { node, project } = await nodeOf(env, user, nodeId);
+  const to = await env.db.get<NodeRow>('select * from video_nodes where id = ? and project_id = ?', String(input.to ?? ''), project.id);
+  if (!to || to.id === node.id || isFree(to) || CAPABILITY[to.kind] !== 'image' || CAPABILITY[node.kind] !== 'image') throw new Problem('bad_ref');
+  if (!RUNNABLE.includes(to.status)) throw new Problem(to.status === 'waiting' ? 'not_ready' : 'busy', 409);
+  const v = node.version_id ? await env.db.get<VersionRow>('select * from video_versions where id = ?', node.version_id) : undefined;
+  if (!v?.file) throw new Problem('nothing_made', 409);
+  await env.db.run('delete from video_own where node_id = ?', to.id);
+  await addVersion(env, to, { data: { own: true } }, { [PRINT]: AS_IT_IS }, 'own', 0, '', { file: v.file, mime: v.mime });
+  await env.db.run(`update video_nodes set status = 'review', error = null where id = ?`, to.id);
+  await markStale(env, to.id);
+  await settle(env, project.id);
+  await say(env, project.id, 'user', 'own_used', { kind: to.kind, title: to.title });
+}
+
+/** A copy of a picture or clip as a node of the user's own: same words, same linked pictures, same result so far. */
+export async function copyNode(env: Env, user: string, nodeId: string, input: { x?: unknown; y?: unknown }): Promise<{ id: string }> {
+  const { node, project } = await nodeOf(env, user, nodeId);
+  const capability = CAPABILITY[node.kind];
+  if (capability !== 'image' && capability !== 'video') throw new Problem('cannot_copy');
+  const needs = (await needsOf(env, node.id)).filter((n) => CAPABILITY[n.kind] === 'image');
+  let prompt: string, seconds = 0;
+  const own = await env.db.get<FreeRow>('select prompt, seconds from video_free where node_id = ?', node.id);
+  if (own) ({ prompt, seconds } = own);
+  else {
+    // The request in words alone: the linked pictures are named again when the copy is made.
+    const ask = buildAsk(node.key, node.kind, project, await scriptOf(env, project.id), new Map(), env.adapters[capability].limits);
+    prompt = ask.prompt.replace(/\s+/g, ' ').trim();
+    seconds = ask.seconds ?? 0;
+  }
+  const kind = capability === 'video' ? 'free_video' : 'free_image';
+  const made = await addFree(env, user, project.id, { kind, prompt, seconds: kind === 'free_video' ? Math.min(30, Math.max(1, Math.round(seconds) || 5)) : 0, x: input.x, y: input.y });
+  for (const n of needs.slice(0, 8)) await env.db.run('insert or ignore into video_deps (node_id, on_id) values (?, ?)', made.id, n.id);
+  const v = node.version_id ? await env.db.get<VersionRow>('select * from video_versions where id = ?', node.version_id) : undefined;
+  const copy = (await env.db.get<NodeRow>('select * from video_nodes where id = ?', made.id))!;
+  if (v?.file) {
+    const uses: Record<string, string> = {};
+    for (const n of needs) if (n.version_id) uses[n.id] = n.version_id;
+    await addVersion(env, copy, { data: { copy: true } }, uses, v.model, 0, '', { file: v.file, mime: v.mime });
+    await env.db.run(`update video_nodes set status = 'review' where id = ?`, copy.id);
+  }
+  await settle(env, project.id);
+  return made;
+}
+
+export type ScriptEdit =
+  | { add: 'character' | 'scene'; name?: unknown; look?: unknown }
+  | { add: 'shot'; picture?: unknown; camera?: unknown; seconds?: unknown; scene?: unknown; characters?: unknown; after?: unknown }
+  | { remove: 'character' | 'scene' | 'shot'; id?: unknown };
+
+/**
+ * One change to the script made on the canvas: a character, a place or a shot more or less. The script
+ * stays settled, the nodes the change calls for appear, and what the change does not touch stays as it is.
+ */
+export async function editScript(env: Env, user: string, projectId: string, edit: ScriptEdit): Promise<void> {
+  const project = await projectOf(env, user, projectId);
+  const node = await env.db.get<NodeRow>('select * from video_nodes where project_id = ? and key = ?', projectId, SCRIPT_KEY);
+  const before = await scriptOf(env, projectId);
+  // A script the user has not agreed to yet is not built on.
+  if (!node || !before || node.status !== 'confirmed') throw new Problem('script_first', 409);
+  const script = structuredClone(before);
+  const fresh = (prefix: string, list: { id: string }[]) => { for (;;) { const v = prefix + short().slice(0, 5); if (!list.some((x) => x.id === v)) return v; } };
+  let said: Record<string, unknown>;
+  if ('add' in edit && (edit.add === 'character' || edit.add === 'scene')) {
+    const name = words(edit.name, 60), look = words(edit.look, 1000);
+    if (!name || look.length < 2) throw new Problem('bad_text');
+    if (edit.add === 'character') script.characters.push({ id: fresh('c', script.characters), name, look, voice: '' });
+    else script.scenes.push({ id: fresh('s', script.scenes), name, look });
+    said = { add: edit.add, name };
+  } else if ('add' in edit && edit.add === 'shot') {
+    const picture = words(edit.picture, 1000);
+    const seconds = Number(edit.seconds ?? 5);
+    if (picture.length < 2) throw new Problem('bad_text');
+    if (!Number.isInteger(seconds) || seconds < 1 || seconds > 60) throw new Problem('bad_length');
+    const shot = { id: fresh('k', script.shots), seconds, scene: String(edit.scene ?? ''), characters: Array.isArray(edit.characters) ? [...new Set(edit.characters.map(String))] : [], picture, camera: words(edit.camera, 300) || 'steady medium shot', lines: [], sound: '', caption: '' };
+    const at = edit.after === '' ? 0 : script.shots.findIndex((k) => k.id === edit.after) + 1 || script.shots.length;
+    script.shots.splice(at, 0, shot);
+    said = { add: 'shot', name: String(at + 1) };
+  } else if ('remove' in edit) {
+    const which = String(edit.id ?? '');
+    if (edit.remove === 'shot') {
+      const i = script.shots.findIndex((k) => k.id === which);
+      if (i < 0) throw new Problem('not_found', 404);
+      if (script.shots.length < 2) throw new Problem('last_one', 409);
+      script.shots.splice(i, 1);
+      said = { remove: 'shot', name: String(i + 1) };
+    } else if (edit.remove === 'scene') {
+      const s = script.scenes.find((x) => x.id === which);
+      if (!s) throw new Problem('not_found', 404);
+      // A place shots are set in cannot go before they do.
+      if (script.shots.some((k) => k.scene === which)) throw new Problem('in_use', 409);
+      script.scenes = script.scenes.filter((x) => x.id !== which);
+      said = { remove: 'scene', name: s.name };
+    } else if (edit.remove === 'character') {
+      const c = script.characters.find((x) => x.id === which);
+      if (!c) throw new Problem('not_found', 404);
+      script.characters = script.characters.filter((x) => x.id !== which);
+      // The shots go on without the character and without what the character said.
+      for (const k of script.shots) { k.characters = k.characters.filter((x) => x !== which); k.lines = k.lines.filter((l) => l.who !== which); }
+      said = { remove: 'character', name: c.name };
+    } else throw new Problem('bad_edit');
+  } else throw new Problem('bad_edit');
+  if (checkScript(script)) throw new Problem('bad_script');
+  await addVersion(env, node, { data: script }, {}, 'user', 0, '');
+  await markStale(env, node.id);
+  await confirm(env, node);
+  await settle(env, project.id);
+  await say(env, project.id, 'user', 'script_edited', said);
+}
+
+/** Takes a node off the canvas. One of the user's own simply goes; a character, place or shot goes out of the script. */
+export async function removeNode(env: Env, user: string, nodeId: string): Promise<void> {
+  const { node, project } = await nodeOf(env, user, nodeId);
+  if (!isFree(node)) {
+    const [what, which] = node.key.split(':');
+    const remove = ({ char: 'character', scene: 'scene', shot: 'shot' } as const)[what as 'char' | 'scene' | 'shot'];
+    if (!remove || !which) throw new Problem('cannot_remove', 409);
+    return editScript(env, user, project.id, { remove, id: which });
+  }
+  const users = await usersOf(env, node.id);
+  await drop(env, node);
+  await linkExtras(env, project.id);
+  // Whatever was made from it is now made from less.
+  for (const u of users) await touch(env, u);
+  await settle(env, project.id);
 }

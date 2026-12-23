@@ -777,3 +777,146 @@ test('the list of projects carries a cover, the step each one is at, and an esti
   assert.equal((await s.call('GET', '/api/estimate?seconds=12')).data.credits, 2 + 7 + 12 * 4 + 12 * 14);
   assert.equal((await s.call('GET', '/api/estimate?seconds=999')).status, 400);
 });
+
+test('a character, a place or a shot is added or taken away on the canvas, and what it does not touch stays settled', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 9000);
+  const early = (await s.call('POST', '/api/projects', { idea: 'not yet', seconds: 10 })).data.id;
+  assert.equal((await s.call('POST', `/api/projects/${early}/script-edit`, { add: 'character', name: 'X', look: 'a fox' })).data.error, 'script_first');
+
+  const id = await drive(s);
+  const look = async () => (await s.call('GET', '/api/projects/' + id)).data;
+  const status = (v: any, key: string) => v.nodes.find((n: any) => n.key === key)?.status;
+  const edit = (b: unknown) => s.call('POST', `/api/projects/${id}/script-edit`, b);
+
+  // One character more: three new nodes, and nothing that was settled moves.
+  assert.equal((await edit({ add: 'character', name: 'Owl', look: 'a grey owl with round glasses' })).status, 200);
+  let v = await look();
+  const owl = v.nodes.find((n: any) => n.kind === 'character_design' && n.title === 'Owl');
+  assert.equal(owl.status, 'ready');
+  assert.equal(v.nodes.filter((n: any) => n.key.startsWith(owl.key.replace(':design', ''))).length, 3);
+  assert.deepEqual([status(v, 'script'), status(v, 'char:c1:design'), status(v, 'shot:k1:video'), status(v, 'final')], ['confirmed', 'confirmed', 'confirmed', 'confirmed']);
+
+  // One shot more, after the first: its two nodes appear, the film is out of date, the other shots are not.
+  assert.equal((await edit({ add: 'shot', picture: 'The owl lands on the roof.', seconds: 4, scene: 's1', characters: ['c1'], after: 'k1' })).status, 200);
+  v = await look();
+  const script = v.nodes.find((n: any) => n.key === 'script').version.data;
+  assert.equal(script.shots[1].picture, 'The owl lands on the roof.');
+  const added = script.shots[1].id;
+  assert.deepEqual([status(v, `shot:${added}:board`), status(v, `shot:${added}:video`), status(v, 'shot:k2:video'), status(v, 'final')], ['ready', 'waiting', 'confirmed', 'stale']);
+  assert.equal((await edit({ add: 'shot', picture: 'x', seconds: 4, scene: 'nowhere' })).data.error, 'bad_text');
+  assert.equal((await edit({ add: 'shot', picture: 'Something happens.', seconds: 4, scene: 'nowhere' })).data.error, 'bad_script');
+
+  // Taking away goes through the node: the shot leaves the script with both its nodes.
+  const board = v.nodes.find((n: any) => n.key === `shot:${added}:board`);
+  assert.equal((await s.call('POST', `/api/nodes/${board.id}/remove`, {})).status, 200);
+  v = await look();
+  assert.equal(status(v, `shot:${added}:video`), undefined);
+  assert.equal(v.nodes.find((n: any) => n.key === 'script').version.data.shots.length, script.shots.length - 1);
+  // The film is made from the same shots as before the detour, so it is settled again.
+  assert.equal(status(v, 'final'), 'confirmed');
+
+  // A place with shots in it stays; a character leaves the shots it was in; the script itself cannot be removed.
+  const place = v.nodes.find((n: any) => n.key === 'scene:s1:main');
+  assert.equal((await s.call('POST', `/api/nodes/${place.id}/remove`, {})).data.error, 'in_use');
+  assert.equal((await s.call('POST', `/api/nodes/${v.nodes.find((n: any) => n.key === 'final').id}/remove`, {})).data.error, 'cannot_remove');
+  assert.equal((await s.call('POST', `/api/nodes/${v.nodes.find((n: any) => n.key === 'char:c2:turn').id}/remove`, {})).status, 200);
+  v = await look();
+  assert.equal(status(v, 'char:c2:design'), undefined);
+  assert.ok(v.nodes.find((n: any) => n.key === 'script').version.data.shots.every((k: any) => !k.characters.includes('c2') && k.lines.every((l: any) => l.who !== 'c2')));
+  assert.equal(status(v, 'shot:k1:board'), 'stale');
+});
+
+test('nodes of the user\'s own: made from words and linked pictures, kept through a new script, put into the film on request', async () => {
+  const drawn: Ask[] = [];
+  const cut: Ask[] = [];
+  const s = setup();
+  const draw = s.deps.adapters.image.submit;
+  s.deps.adapters.image = { ...s.deps.adapters.image, submit: async (ask) => { drawn.push(ask); return draw(ask); } };
+  const join = s.deps.adapters.compose.submit;
+  s.deps.adapters.compose = { ...s.deps.adapters.compose, submit: async (ask) => { cut.push(ask); return join(ask); } };
+  await s.signIn('a@dev.local', 9000);
+  const id = await drive(s);
+  const look = async () => (await s.call('GET', '/api/projects/' + id)).data;
+  const add = async (b: unknown) => (await s.call('POST', `/api/projects/${id}/free`, b)).data.id as string;
+  let v = await look();
+  const flow = (key: string) => v.nodes.find((n: any) => n.key === key);
+  const mine = (nid: string) => v.nodes.find((n: any) => n.id === nid);
+
+  // A note is only words: nothing to make, nothing to pay.
+  const note = await add({ kind: 'note', prompt: 'ask about the ending', x: 10, y: 20 });
+  v = await look();
+  assert.deepEqual([mine(note).status, mine(note).price, mine(note).at, mine(note).free.prompt], ['confirmed', null, { x: 10, y: 20 }, 'ask about the ending']);
+  assert.equal((await s.call('POST', `/api/nodes/${note}/run`, {})).data.error, 'not_makeable');
+  assert.equal((await s.call('POST', `/api/projects/${id}/free`, { kind: 'film', prompt: 'x' })).data.error, 'bad_kind');
+
+  // A picture from words and a linked picture; the price is a storyboard picture's.
+  const pic = await add({ kind: 'free_image', prompt: 'The hero waves from a balloon.' });
+  assert.equal((await s.call('POST', `/api/nodes/${pic}/refs`, { from: flow('char:c1:design').id })).status, 200);
+  assert.equal((await s.call('POST', `/api/nodes/${pic}/refs`, { from: flow('shot:k1:video').id })).data.error, 'bad_ref');
+  v = await look();
+  assert.deepEqual([mine(pic).status, mine(pic).price, mine(pic).needs], ['ready', 4, ['char:c1:design']]);
+  await s.call('POST', `/api/nodes/${pic}/run`, {});
+  await s.work();
+  assert.equal(drawn.at(-1)!.prompt, 'Picture 1 is the character "Hero". The hero waves from a balloon.');
+  assert.deepEqual(drawn.at(-1)!.refs, [{ file: flow('char:c1:design').version.file, label: 'the character "Hero"' }]);
+  await s.call('POST', `/api/nodes/${pic}/confirm`, {});
+
+  // No circles, and new words put what was made out of date.
+  const second = await add({ kind: 'free_image', prompt: 'The same balloon at night.' });
+  await s.call('POST', `/api/nodes/${second}/refs`, { from: pic });
+  assert.equal((await s.call('POST', `/api/nodes/${pic}/refs`, { from: second })).data.error, 'bad_ref');
+  await s.call('POST', `/api/nodes/${pic}/free`, { prompt: 'The hero waves from a red balloon.' });
+  v = await look();
+  assert.deepEqual([mine(pic).status, mine(pic).free.prompt, mine(second).status], ['stale', 'The hero waves from a red balloon.', 'waiting']);
+  await s.call('POST', `/api/nodes/${pic}/confirm`, {});
+
+  // The picture is handed to a character: a free new version there, to be confirmed.
+  assert.equal((await s.call('POST', `/api/nodes/${pic}/give`, { to: flow('char:c2:design').id })).status, 200);
+  v = await look();
+  assert.deepEqual([flow('char:c2:design').status, flow('char:c2:design').version.model, flow('char:c2:design').version.file], ['review', 'own', mine(pic).version.file]);
+  await s.call('POST', `/api/nodes/${flow('char:c2:design').id}/confirm`, {});
+  await s.call('POST', `/api/projects/${id}/refresh`, {});
+  await s.work();
+
+  // A clip of the user's own, priced by the second, goes into the film after the first shot.
+  const clip = await add({ kind: 'free_video', prompt: 'The balloon drifts over the town.', seconds: 6 });
+  v = await look();
+  assert.equal(mine(clip).price, 14 * 6);
+  assert.equal((await s.call('POST', `/api/nodes/${pic}/extra`, { after: 'k1' })).data.error, 'not_clip');
+  assert.equal((await s.call('POST', `/api/nodes/${clip}/extra`, { after: 'k1' })).status, 200);
+  v = await look();
+  assert.deepEqual([flow('final').status, mine(clip).extra, flow('final').needs.includes(mine(clip).key)], ['stale', { after: 'k1' }, true]);
+  // The film waits for the clip.
+  assert.equal((await s.call('POST', `/api/nodes/${flow('final').id}/run`, {})).data.error, 'not_ready');
+  await s.call('POST', `/api/nodes/${clip}/run`, {});
+  await s.work();
+  await s.call('POST', `/api/nodes/${clip}/confirm`, {});
+  await s.call('POST', `/api/nodes/${flow('final').id}/run`, {});
+  await s.work();
+  const cuts = (cut.at(-1)!.input as any).cuts;
+  assert.deepEqual(cuts.slice(0, 3).map((c: any) => c.shot), ['k1', mine(clip).key, 'k2']);
+  assert.equal(cuts[1].seconds, 6);
+
+  // A copy of a storyboard picture: same words, same linked pictures, the picture as it is, nothing paid.
+  const before = (await look()).balance.balance;
+  const copy = (await s.call('POST', `/api/nodes/${flow('shot:k1:board').id}/copy`, { x: 0, y: 0 })).data.id;
+  v = await look();
+  assert.deepEqual([mine(copy).kind, mine(copy).status, mine(copy).version.file, v.balance.balance], ['free_image', 'review', flow('shot:k1:board').version.file, before]);
+  assert.ok(mine(copy).needs.includes('scene:s1:main') && mine(copy).free.prompt.includes('Shot 1 of'));
+
+  // A new script leaves the user's own nodes where they are, with the clip still in the film.
+  const script = flow('script');
+  await s.call('POST', `/api/nodes/${script.id}/script`, { script: { ...script.version.data, title: 'again' } });
+  await s.call('POST', `/api/nodes/${script.id}/confirm`, {});
+  v = await look();
+  assert.ok(mine(note) && mine(pic) && mine(clip) && flow('final').needs.includes(mine(clip).key));
+
+  // Taken off the canvas, the clip is out of the film as well.
+  assert.equal((await s.call('POST', `/api/nodes/${clip}/remove`, {})).status, 200);
+  v = await look();
+  assert.deepEqual([mine(clip), flow('final').needs.some((k: string) => k.startsWith('free:'))], [undefined, false]);
+  // The list of projects counts the script's nodes only.
+  const line = (await s.call('GET', '/api/projects')).data.projects[0];
+  assert.equal(line.nodes, v.nodes.filter((n: any) => n.step !== 'free').length);
+});
