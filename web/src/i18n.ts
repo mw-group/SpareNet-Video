@@ -74,6 +74,11 @@ const TEXTS = {
   'node.close': { ja: '閉じる', zh: '关闭', en: 'Close' },
   'node.shotLine': { ja: '{n}. {seconds}秒・{scene}', zh: '{n}. {seconds} 秒・{scene}', en: '{n}. {seconds}s · {scene}' },
 
+  'view.canvas': { ja: 'キャンバス', zh: '画布', en: 'Canvas' },
+  'view.list': { ja: 'リスト', zh: '列表', en: 'List' },
+  'canvas.tidy': { ja: '自動で並べ直す', zh: '自动排列', en: 'Tidy up' },
+  'canvas.shots': { ja: '{n} カット・{seconds} 秒', zh: '{n} 个镜头・{seconds} 秒', en: '{n} shots, {seconds} s' },
+  'canvas.open': { ja: 'クリックで詳細', zh: '点击查看', en: 'Click for details' },
   'stage.ready': { ja: '「{step}」を {count} 件生成できます。{cost} クレジットかかります。', zh: '「{step}」有 {count} 项可以生成，需要 {cost} 点。', en: '{count} to make in "{step}". This costs {cost} credits.' },
   'stage.working': { ja: '「{step}」を生成中です（{count} 件）。', zh: '「{step}」正在生成（{count} 项）。', en: 'Working on "{step}" ({count}).' },
   'stage.review': { ja: '「{step}」の {count} 件を確認してください。', zh: '请确认「{step}」的 {count} 项。', en: 'Please look at {count} in "{step}".' },

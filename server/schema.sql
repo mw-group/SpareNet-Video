@@ -124,3 +124,10 @@ create table if not exists video_spend (
   model text not null,
   micro integer not null
 );
+
+-- Where the user put a node on the canvas. A node without a row sits where the automatic layout puts it.
+create table if not exists video_layout (
+  node_id text primary key references video_nodes(id),
+  x real not null,
+  y real not null
+);

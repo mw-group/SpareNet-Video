@@ -29,3 +29,20 @@ npm run dev
 ```
 node --test server/test.ts
 ```
+
+## 真实模型（可选）
+
+不做任何设置时，所有模型都是替身，不花钱。要用真实模型，在 `video/` 下建 `.env`（不会进 git）：
+
+```
+VIDEO_TEXT=claude
+VIDEO_IMAGE=openai
+VIDEO_COMFY_URL=http://<ComfyUI 的地址>:8188
+VIDEO_COMPOSE=ffmpeg
+VIDEO_SPEND_LIMIT_USD=3
+```
+
+- key 从 `~/keys/game-anthropic.key` 和 `~/keys/game-openai.key` 读，不会打印，也不会进数据库。
+- `VIDEO_SPEND_LIMIT_USD` 是文字和图片两家合计的花费上限，不设就不会调用它们。已花的钱记在 `video_spend` 表里。
+- 文字模型用到 `@anthropic-ai/sdk`，在 `video/` 下执行一次 `npm install`。合成需要本机有 ffmpeg。
+- 改了 `.env` 或 `server/` 下的文件后要重启 `npm run dev`。

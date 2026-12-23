@@ -3,7 +3,7 @@
 // This file has no Node imports.
 
 import type { Db } from './db.ts';
-import { ASPECTS, Problem, confirmNode, confirmStep, createProject, listProjects, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -132,6 +132,13 @@ async function route(req: Request, deps: Deps): Promise<Response> {
       if (!(STEPS as readonly string[]).includes(step)) throw new Problem('bad_step');
       return json(m[2] === 'run-step' ? await runStep(deps, user.id, m[1], step) : await confirmStep(deps, user.id, m[1], step));
     }
+  }
+
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/layout$/))) {
+    const places = (await body()).places;
+    if (!Array.isArray(places)) throw new Problem('bad_place');
+    await placeNodes(deps, user.id, m[1], places.map((p) => ({ id: String(p?.id ?? ''), x: Number(p?.x), y: Number(p?.y) })));
+    return json({ ok: true });
   }
 
   if ((m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/(run|confirm|use|script|versions)$/))) {

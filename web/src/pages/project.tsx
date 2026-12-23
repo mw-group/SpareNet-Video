@@ -1,21 +1,26 @@
 // One project: on the left everything that has been made, step by step; on the right what happened and
 // what the project is waiting for now. The page asks again every second while something is being made.
 
-import { Check, History, Loader2, RefreshCw } from 'lucide-react';
+import { Check, History, LayoutGrid, Loader2, RefreshCw, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Link } from '../router';
 import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
+import { Canvas } from './canvas';
 
-const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
+export const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
 
 export function ProjectPage({ id, onBalance }: { id: string; onBalance: () => void }) {
   const { t, has } = useT();
   const [view, setView] = useState<ProjectView | null>(null);
   const [error, setError] = useState('');
   const [history, setHistory] = useState<Node | null>(null);
+  // Canvas or list: the same nodes and the same actions, shown two ways. The choice is remembered on this device.
+  const [mode, setMode] = useState<'canvas' | 'list'>(() => (localStorage.getItem('video.view') === 'list' ? 'list' : 'canvas'));
+  const [picked, setPicked] = useState<string | null>(null);
+  const choose = (m: 'canvas' | 'list') => { setMode(m); localStorage.setItem('video.view', m); };
   const balance = useRef('');
 
   const load = useCallback(async () => {
@@ -47,25 +52,49 @@ export function ProjectPage({ id, onBalance }: { id: string; onBalance: () => vo
   const steps = [...new Set(view.nodes.map((n) => n.step))];
   const stepName = (s: string | null) => (s && has('step.' + s) ? t(('step.' + s) as Key) : '');
   const { stage } = view;
+  const pickedNode = view.nodes.find((n) => n.id === picked) ?? null;
 
   return (
     <div className="flex h-full">
-      <div className="min-w-0 flex-1 overflow-y-auto px-6 py-5">
-        <Link to="/" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
-        <h1 className="mt-1 text-xl font-semibold">{view.project.title}</h1>
-        <p className="mt-1 text-sm text-dim">{view.project.idea}</p>
-        <p className="mt-1 text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s</p>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex shrink-0 items-center gap-4 border-b border-line px-6 py-3">
+          <div className="min-w-0 flex-1">
+            <Link to="/" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
+            <h1 className="truncate text-lg font-semibold">{view.project.title}</h1>
+            <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s · {view.project.idea}</p>
+          </div>
+          <div className="flex rounded-full bg-soft p-0.5">
+            {(['canvas', 'list'] as const).map((m) => (
+              <button key={m} type="button" onClick={() => choose(m)} className={cx('flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', mode === m ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
+                {m === 'canvas' ? <Workflow size={14} /> : <LayoutGrid size={14} />}{t(('view.' + m) as Key)}
+              </button>
+            ))}
+          </div>
+        </div>
 
-        {steps.map((step) => (
-          <section key={step} className="mt-7">
-            <h2 className="mb-3 text-sm font-semibold text-dim">{stepName(step)}</h2>
-            <div className={cx('grid gap-3', step === 'script' || step === 'final' ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]')}>
-              {view.nodes.filter((n) => n.step === step).map((n) => (
-                <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} />
-              ))}
-            </div>
-          </section>
-        ))}
+        {mode === 'canvas' ? (
+          <div className="relative min-h-0 flex-1">
+            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} />
+            {pickedNode && (
+              <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
+                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} />
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
+            {steps.map((step) => (
+              <section key={step} className="mt-6">
+                <h2 className="mb-3 text-sm font-semibold text-dim">{stepName(step)}</h2>
+                <div className={cx('grid gap-3', step === 'script' || step === 'final' ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]')}>
+                  {view.nodes.filter((n) => n.step === step).map((n) => (
+                    <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} />
+                  ))}
+                </div>
+              </section>
+            ))}
+          </div>
+        )}
       </div>
 
       <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
@@ -106,7 +135,7 @@ function Log({ messages, stepName }: { messages: Message[]; stepName: (s: string
   );
 }
 
-function Picture({ version, wide }: { version: Version; wide?: boolean }) {
+export function Picture({ version, wide }: { version: Version; wide?: boolean }) {
   if (!version.file) return null;
   const cls = cx('w-full rounded-lg bg-black/30 object-contain', wide ? 'max-h-80' : 'aspect-video');
   // Real clips and sound arrive as video/* and audio/*; the stand-in models draw a labelled picture for everything.
@@ -131,7 +160,7 @@ function ScriptText({ data }: { data: any }) {
   );
 }
 
-function NodeCard({ node, act, openHistory }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void }) {
+function NodeCard({ node, act, openHistory, close }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void }) {
   const { t } = useT();
   const [note, setNote] = useState('');
   const busy = node.status === 'queued' || node.status === 'running';
@@ -142,6 +171,7 @@ function NodeCard({ node, act, openHistory }: { node: Node; act: (path: string, 
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(('kind.' + node.kind) as Key, { title: node.title })}</span>
         <Pill tone={TONE[node.status]}>{busy && <Loader2 size={12} className="mr-1 animate-spin" />}{t(('status.' + node.status) as Key)}</Pill>
+        {close && <button type="button" onClick={close} aria-label={t('node.close')} className="text-mute hover:text-ink"><X size={16} /></button>}
       </div>
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
       {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}

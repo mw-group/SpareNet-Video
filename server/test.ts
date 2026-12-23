@@ -380,3 +380,19 @@ test('the video server gets pictures, a graph on the 17k+5 frame grid, and gives
   assert.equal(calls.filter((c) => c.startsWith('POST /upload/image')).length, 1);
   assert.equal(graphFor({ ...ask, seconds: 12 }, [], { megapixels: 0.4, steps: 20, models: {} as any, seed: 1 }).cond.inputs.length, 294);
 });
+
+test('the canvas remembers where nodes were put, per project and only for its owner', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 1000);
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  const node = (await s.call('GET', '/api/projects/' + id)).data.nodes[0];
+  assert.equal(node.at, null);
+  assert.equal((await s.call('POST', `/api/projects/${id}/layout`, { places: [{ id: node.id, x: 12.4, y: -30 }] })).status, 200);
+  assert.deepEqual((await s.call('GET', '/api/projects/' + id)).data.nodes[0].at, { x: 12, y: -30 });
+  assert.equal((await s.call('POST', `/api/projects/${id}/layout`, { places: [{ id: 'nope', x: 1, y: 1 }] })).status, 400);
+  await s.signIn('b@dev.local');
+  assert.equal((await s.call('POST', `/api/projects/${id}/layout`, { places: [{ id: node.id, x: 0, y: 0 }] })).status, 404);
+  await s.signIn('a@dev.local');
+  await s.call('POST', `/api/projects/${id}/layout`, { places: [] });
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.nodes[0].at, null);
+});

@@ -32,7 +32,7 @@ export interface ProjectLine { id: string; title: string; aspect: string; second
 
 export type Status = 'waiting' | 'ready' | 'queued' | 'running' | 'review' | 'confirmed' | 'failed' | 'stale';
 export interface Version { id: string; n: number; data: any; file: string | null; mime: string | null; model: string; cost: number; note: string; created_at: string; current?: boolean }
-export interface Node { id: string; step: string; kind: string; key: string; title: string; status: Status; error: string | null; price: number | null; needs: string[]; versions: number; version: Version | null }
+export interface Node { id: string; step: string; kind: string; key: string; title: string; status: Status; error: string | null; price: number | null; needs: string[]; versions: number; at: { x: number; y: number } | null; version: Version | null }
 export interface Message { id: number; role: 'system' | 'user'; code: string; detail: Record<string, any>; created_at: string }
 export interface Stage { step: string | null; state: 'ready' | 'working' | 'review' | 'waiting' | 'done'; cost: number; count: number }
 export interface ProjectView {

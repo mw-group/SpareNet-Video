@@ -168,6 +168,7 @@ async function reconcile(env: Env, project: string, script: Script) {
     await env.db.run('delete from video_deps where node_id = ? or on_id = ?', n.id, n.id);
     await env.db.run('delete from video_jobs where node_id = ?', n.id);
     await env.db.run('delete from video_versions where node_id = ?', n.id);
+    await env.db.run('delete from video_layout where node_id = ?', n.id);
     await env.db.run('delete from video_nodes where id = ?', n.id);
     have.delete(key);
   }
@@ -338,6 +339,20 @@ export async function tick(env: Env): Promise<number> {
   return open;
 }
 
+/** Remembers where the user put nodes on the canvas. An empty list puts the whole project back to the automatic layout. */
+export async function placeNodes(env: Env, user: string, projectId: string, places: { id: string; x: number; y: number }[]): Promise<void> {
+  await projectOf(env, user, projectId);
+  if (!places.length) {
+    await env.db.run('delete from video_layout where node_id in (select id from video_nodes where project_id = ?)', projectId);
+    return;
+  }
+  const mine = new Set((await nodesOf(env, projectId)).map((n) => n.id));
+  for (const p of places.slice(0, 500)) {
+    if (!mine.has(p.id) || !Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Problem('bad_place');
+    await env.db.run('insert into video_layout (node_id, x, y) values (?, ?, ?) on conflict(node_id) do update set x = excluded.x, y = excluded.y', p.id, Math.round(p.x), Math.round(p.y));
+  }
+}
+
 // ---------------------------------------------------------------------------------------------------
 // What the website shows.
 
@@ -355,6 +370,7 @@ export async function view(env: Env, user: string, projectId: string) {
   const nodes = await nodesOf(env, projectId);
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const deps = await env.db.all<{ node_id: string; on_id: string }>('select d.node_id, d.on_id from video_deps d join video_nodes n on n.id = d.node_id where n.project_id = ?', projectId);
+  const placed = new Map((await env.db.all<{ node_id: string; x: number; y: number }>('select l.node_id, l.x, l.y from video_layout l join video_nodes n on n.id = l.node_id where n.project_id = ?', projectId)).map((l) => [l.node_id, { x: l.x, y: l.y }]));
   const out = [];
   for (const n of nodes) {
     const v = n.version_id ? await env.db.get<VersionRow>('select * from video_versions where id = ?', n.version_id) : undefined;
@@ -367,6 +383,7 @@ export async function view(env: Env, user: string, projectId: string) {
       id: n.id, step: n.step, kind: n.kind, key: n.key, title: n.title, status: n.status, error: n.error, price,
       needs: deps.filter((d) => d.node_id === n.id).map((d) => byId.get(d.on_id)?.key ?? ''),
       versions: count?.n ?? 0,
+      at: placed.get(n.id) ?? null,
       version: v ? { id: v.id, n: v.n, data: JSON.parse(v.data), file: v.file, mime: v.mime, model: v.model, cost: v.cost, note: v.note, created_at: v.created_at } : null,
     });
   }
