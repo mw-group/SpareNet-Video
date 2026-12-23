@@ -108,7 +108,7 @@ export function ListPage({ config }: { config: Config }) {
             <input className={cx(inputClass, 'mt-3')} aria-label={t('new.style')} placeholder={t('new.style')} value={style} onChange={(e) => setStyle(e.target.value)} maxLength={200} />
 
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-dim">
-              <div className="flex items-center gap-2">{t('new.seconds')}
+              <div className="flex items-center gap-2 whitespace-nowrap">{t('new.seconds')}
                 <div className="flex rounded-full bg-soft p-0.5">
                   {LENGTHS.map((n) => (
                     <button key={n} type="button" aria-pressed={seconds === n} onClick={() => setSeconds(n)} className={cx('h-8 rounded-full px-3 text-xs', seconds === n ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{n}</button>
@@ -116,7 +116,7 @@ export function ListPage({ config }: { config: Config }) {
                 </div>
                 <input className={cx(inputClass, 'h-9 w-20 py-1')} aria-label={t('new.seconds')} type="number" min={5} max={180} value={Number.isFinite(seconds) ? seconds : ''} onChange={(e) => setSeconds(Number(e.target.value))} />
               </div>
-              <div className="flex items-center gap-2">{t('new.aspect')}
+              <div className="flex items-center gap-2 whitespace-nowrap">{t('new.aspect')}
                 <div className="flex rounded-full bg-soft p-0.5">
                   {config.aspects.map((a) => (
                     <button key={a} type="button" aria-pressed={aspect === a} onClick={() => setAspect(a)} className={cx('inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', aspect === a ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
