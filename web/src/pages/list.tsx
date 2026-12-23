@@ -6,17 +6,10 @@ import { api, type Config, type ProjectLine } from '../api';
 import { useT, type Key, type Lang } from '../i18n';
 import { errorText } from '../main';
 import { Link, navigate } from '../router';
+import { STYLES, STYLE_GROUPS, type StyleGroup } from '../styles';
 import { Button, cx, inputClass } from '../ui';
 
 /** Style cards. `words` is what the models are told; the label shown comes from the text table. */
-const STYLES: { id: string; words: string }[] = [
-  { id: 'watercolor', words: 'soft watercolour picture-book illustration, visible paper texture, gentle colour washes' },
-  { id: 'film3d', words: 'stylised 3D animated film, smooth rounded shapes, warm cinematic lighting' },
-  { id: 'anime', words: 'Japanese cel animation, clean line art, flat colours with soft shading, painted background' },
-  { id: 'papercut', words: 'layered paper-cut collage, cut paper shapes with soft shadows between the layers' },
-  { id: 'pixel', words: '16-bit pixel art, limited palette, crisp square pixels' },
-  { id: 'clay', words: 'stop-motion clay animation, handmade clay figures with visible fingerprints, miniature set' },
-];
 const LENGTHS = [10, 15, 30, 60];
 const EXAMPLES: Key[] = ['new.try1', 'new.try2', 'new.try3', 'new.try4'];
 /** Width and height of the little outline drawn on an aspect button. */
@@ -33,11 +26,13 @@ function ago(iso: string, lang: Lang): string {
 }
 
 export function ListPage({ config }: { config: Config }) {
-  const { t, has } = useT();
+  const { t, has, lang } = useT();
   const [projects, setProjects] = useState<ProjectLine[] | null>(null);
   const [idea, setIdea] = useState('');
   const [picked, setPicked] = useState('');
   const [style, setStyle] = useState('');
+  const [group, setGroup] = useState<StyleGroup>('anime');
+  const chosen = STYLES.find((s) => s.id === picked);
   const [seconds, setSeconds] = useState(30);
   const [aspect, setAspect] = useState(config.aspects[0]);
   const [credits, setCredits] = useState<number | null>(null);
@@ -91,15 +86,26 @@ export function ListPage({ config }: { config: Config }) {
               ))}
             </div>
 
-            <div className="mt-4 text-xs font-medium text-dim">{t('new.styleTitle')}</div>
-            <div className="mt-2 grid grid-cols-3 gap-3 lg:grid-cols-6">
-              {STYLES.map((s) => {
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <div className="text-xs font-medium text-dim">{t('new.styleTitle')}</div>
+              <div role="tablist" aria-label={t('new.styleTitle')} className="flex rounded-full bg-soft p-0.5">
+                {STYLE_GROUPS.map((g) => (
+                  <button key={g} type="button" role="tab" aria-selected={group === g} onClick={() => setGroup(g)}
+                    className={cx('h-7 rounded-full px-3 text-xs whitespace-nowrap', group === g ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
+                    {t(('style.group.' + g) as Key)}<span className="ml-1 opacity-60">{STYLES.filter((s) => s.group === g).length}</span>
+                  </button>
+                ))}
+              </div>
+              {chosen && !style.trim() && <span className="text-xs text-dim">{t('new.stylePicked', { name: chosen[lang] })}</span>}
+            </div>
+            <div className="mt-2 grid max-h-[340px] grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-6">
+              {STYLES.filter((s) => s.group === group).map((s) => {
                 const on = picked === s.id && !style.trim();
                 return (
                   <button key={s.id} type="button" aria-pressed={on} onClick={() => { setPicked(on ? '' : s.id); setStyle(''); }}
                     className={cx('group relative overflow-hidden rounded-xl border text-left transition', on ? 'border-pri ring-2 ring-pri' : 'border-line hover:border-dim')}>
                     <img src={`/styles/${s.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover transition group-hover:scale-105" />
-                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-5 pb-1.5 text-xs font-medium text-white">{t(('style.' + s.id) as Key)}</span>
+                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-5 pb-1.5 text-xs font-medium text-white">{s[lang]}</span>
                     {on && <span className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-pri text-pri-ink"><Check size={13} aria-hidden /></span>}
                   </button>
                 );
