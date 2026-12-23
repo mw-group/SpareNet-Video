@@ -3,7 +3,7 @@
 // This file has no Node imports.
 
 import type { Db } from './db.ts';
-import { ASPECTS, Problem, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, chat, settlePlan, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -82,7 +82,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return new Response(f.bytes as BodyInit, { headers });
   }
 
-  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS });
+  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS, chat: !!deps.planner });
 
   if (post && path === '/api/session') {
     const b = await body();
@@ -132,6 +132,14 @@ async function route(req: Request, deps: Deps): Promise<Response> {
       if (!(STEPS as readonly string[]).includes(step)) throw new Problem('bad_step');
       return json(m[2] === 'run-step' ? await runStep(deps, user.id, m[1], step) : await confirmStep(deps, user.id, m[1], step));
     }
+  }
+
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/chat$/))) {
+    await chat(deps, user.id, m[1], String((await body()).text ?? ''));
+    return json({ ok: true });
+  }
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/plans\/(\d+)\/(apply|dismiss)$/))) {
+    return json(await settlePlan(deps, user.id, m[1], Number(m[2]), m[3] === 'apply'));
   }
 
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/layout$/))) {

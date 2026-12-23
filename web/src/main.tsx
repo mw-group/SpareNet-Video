@@ -99,7 +99,7 @@ function App() {
       </header>
       <main className="min-h-0 flex-1">
         {!me.user ? <SignIn config={config} done={load} />
-          : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} />
+          : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} />
           : <ListPage config={config} />}
       </main>
     </div>

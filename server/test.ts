@@ -396,3 +396,75 @@ test('the canvas remembers where nodes were put, per project and only for its ow
   await s.call('POST', `/api/projects/${id}/layout`, { places: [] });
   assert.equal((await s.call('GET', '/api/projects/' + id)).data.nodes[0].at, null);
 });
+
+test('a sentence in the chat box becomes a proposal; nothing is made until it is applied', async () => {
+  const asked: any[] = [];
+  const s = setup({}, { planner: async (input) => { asked.push(input); return { reply: 'I will redo the hero.', actions: [{ key: 'char:c1:design', note: 'red scarf' }, { key: 'char:c1:design', note: 'twice' }, { key: 'nope', note: 'x' }] }; } });
+  await s.signIn('a@dev.local', 3000);
+  const id = await drive(s, 'characters');
+  assert.equal((await s.call('GET', '/api/config')).data.chat, true);
+  const before = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.equal((await s.call('POST', `/api/projects/${id}/chat`, { text: 'give the hero a red scarf' })).status, 200);
+  assert.equal(asked[0].text, 'give the hero a red scarf');
+  assert.equal(asked[0].script.characters[0].id, 'c1');
+  let v = (await s.call('GET', '/api/projects/' + id)).data;
+  const plan = v.messages.at(-1);
+  assert.equal(v.messages.at(-2).code, 'chat');
+  assert.equal(plan.code, 'plan');
+  assert.equal(plan.detail.state, 'open');
+  assert.deepEqual(plan.detail.actions.map((a: any) => [a.key, a.note, a.price]), [['char:c1:design', 'red scarf', 4]]);
+  // Proposing costs the user nothing and starts nothing.
+  assert.deepEqual(v.balance, before.balance);
+  assert.equal(v.nodes.find((n: any) => n.key === 'char:c1:design').status, 'confirmed');
+
+  assert.deepEqual((await s.call('POST', `/api/projects/${id}/plans/${plan.id}/apply`, {})).data, { started: 1, skipped: 0 });
+  await s.work();
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  const design = v.nodes.find((n: any) => n.key === 'char:c1:design');
+  assert.equal(design.status, 'review');
+  assert.equal(design.version.note, 'red scarf');
+  assert.equal(v.nodes.find((n: any) => n.key === 'char:c1:turn').status, 'stale');
+  assert.equal(v.messages.find((m: any) => m.id === plan.id).detail.state, 'applied');
+  assert.equal((await s.call('POST', `/api/projects/${id}/plans/${plan.id}/apply`, {})).status, 409);
+
+  // Putting a proposal aside closes it; another user cannot touch it; without a planner there is no chat.
+  await s.call('POST', `/api/projects/${id}/chat`, { text: 'once more please' });
+  const second = (await s.call('GET', '/api/projects/' + id)).data.messages.at(-1);
+  await s.signIn('b@dev.local');
+  assert.equal((await s.call('POST', `/api/projects/${id}/plans/${second.id}/apply`, {})).status, 404);
+  await s.signIn('a@dev.local');
+  assert.deepEqual((await s.call('POST', `/api/projects/${id}/plans/${second.id}/dismiss`, {})).data, { started: 0, skipped: 0 });
+  const none = setup();
+  await none.signIn('a@dev.local', 100);
+  const other = (await none.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  assert.equal((await none.call('POST', `/api/projects/${other}/chat`, { text: 'hello there' })).status, 501);
+});
+
+test('a script or picture made again with a change is handed what there is now', async () => {
+  const seen: Ask[] = [];
+  const drawn: Ask[] = [];
+  const s = setup();
+  const submit = s.deps.adapters.text.submit;
+  s.deps.adapters.text = { ...s.deps.adapters.text, submit: async (ask) => { seen.push(ask); return submit(ask); } };
+  const draw = s.deps.adapters.image.submit;
+  s.deps.adapters.image = { ...s.deps.adapters.image, submit: async (ask) => { drawn.push(ask); return draw(ask); } };
+  await s.signIn('a@dev.local', 3000);
+  const id = await drive(s, 'script');
+  const script = (await s.call('GET', '/api/projects/' + id)).data.nodes[0];
+  await s.call('POST', `/api/nodes/${script.id}/run`, { note: 'make it rain' });
+  await s.work();
+  assert.equal((seen[0].input as any).previous, undefined);
+  assert.equal((seen[1].input as any).previous.shots.length, script.version.data.shots.length);
+
+  await drive(s, 'characters', id);
+  const design = (await s.call('GET', '/api/projects/' + id)).data.nodes.find((n: any) => n.key === 'char:c1:design');
+  await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'red scarf' });
+  await s.work();
+  const again = drawn.at(-1)!;
+  assert.deepEqual(again.refs, [{ file: design.version.file, label: 'the current version of this picture' }]);
+  assert.match(again.prompt, /Picture 1 is the current version of this picture/);
+  // Made again without a change, a picture starts fresh.
+  await s.call('POST', `/api/nodes/${design.id}/run`, {});
+  await s.work();
+  assert.deepEqual(drawn.at(-1)!.refs, []);
+});

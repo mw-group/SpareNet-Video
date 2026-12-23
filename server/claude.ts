@@ -4,6 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import type { Adapter, Ask, Made } from './adapters.ts';
+import type { Plan, PlanInput, Planner } from './engine.ts';
 import { Declined, background } from './background.ts';
 import type { Spend } from './spend.ts';
 
@@ -65,7 +66,9 @@ export function claudeText(options: ClaudeOptions): Adapter {
       client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
     }
     const input = ask.input as { idea: string; seconds: number; style: string; note?: string };
-    const user = `Idea: ${input.idea}\nLength: ${input.seconds} seconds\nStyle: ${input.style}\nPicture shape: ${ask.aspect ?? '16:9'}${input.note ? `\nChange asked for: ${input.note}` : ''}`;
+    const input0 = input as typeof input & { previous?: unknown };
+    const user = `Idea: ${input.idea}\nLength: ${input.seconds} seconds\nStyle: ${input.style}\nPicture shape: ${ask.aspect ?? '16:9'}`
+      + (input0.previous ? `\n\nThe script as it is now:\n${JSON.stringify(input0.previous)}\n\nChange asked for: ${input.note}\nReturn the whole script again. Change only what the request needs; keep every other id, look, shot and line exactly as it is, word for word, because pictures already made from them stay in use.` : input.note ? `\nChange asked for: ${input.note}` : '');
     // The highest this call can cost: everything going in, counted generously, plus the longest answer allowed.
     const ceiling = Math.ceil(((SCRIPT_SYSTEM.length + user.length + JSON.stringify(SCRIPT_SCHEMA).length) / 2) * price.input + MAX_TOKENS * price.output);
     const book = await options.spend.reserve('script', model, ceiling);
@@ -94,4 +97,68 @@ export function claudeText(options: ClaudeOptions): Adapter {
   };
 
   return { name: model, limits: { refs: 0, seconds: 0 }, price: () => options.credits ?? 2, ...background('text', work) };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The planner: reads one sentence of the user and proposes which nodes to make again. It decides nothing
+// about order or credits; the service checks its answer and the user applies it.
+
+export const PLAN_SCHEMA = object({ reply: text, actions: list(object({ key: text, note: text })) });
+
+export const PLAN_SYSTEM = `You help a person revise a short film that is produced step by step by picture and video models. The film is a set of nodes; each node is one made thing. You are given the film's script, the list of nodes with their keys, and one message from the person. Answer with a short reply to the person and the list of nodes to make again.
+
+Node keys:
+- "script": the whole shooting script. Everything else is built from it.
+- "char:<id>:design": the settled look of a character. "char:<id>:turn" its three views, "char:<id>:faces" its expressions.
+- "scene:<id>:main": the settled look of a place. "scene:<id>:views" other angles of it.
+- "shot:<id>:board": the opening frame of a shot. "shot:<id>:video": the clip animated from that frame.
+- "music": background music. "final": the finished film joined from the clips.
+
+How to choose:
+- Pick the fewest nodes that carry out the request, and the earliest one in the chain: a changed character look is "char:<id>:design" only; a changed place is "scene:<id>:main" only; a changed picture of one shot is that shot's "board"; a change of movement, speech or sound within a shot is that shot's "video". Everything made from a node you pick is marked out of date automatically and the person decides what to make again, so do not list those nodes yourself.
+- Use "script" when the story itself changes: shots added, removed, reordered or retimed, lines of dialogue rewritten, a character or place added or removed, or a look changed so much that it should be written down anew.
+- Never pick "final"; it is made again from the clips by the person.
+- Only use keys from the list you were given. A node that was never made cannot be changed; say so instead.
+- If the message is a question, answer it in the reply and return no actions. If it is unclear which character, place or shot is meant, ask in the reply and return no actions.
+
+For each action write "note": the change as one or two plain sentences in English for the model that will make the node again, saying exactly what should be different and what should stay.
+Write "reply" in the language of the person's message, in one to three sentences: what will be made again and what will be marked out of date as a result. Do not mention keys or internal words; use the names of characters, places and shot numbers.`;
+
+export function claudePlanner(options: ClaudeOptions): Planner {
+  const model = options.model ?? 'claude-opus-5-6';
+  const price = PRICES[model];
+  if (!price) throw new Error(`no price is listed for the text model ${model}`);
+  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
+  let client: any = null;
+  return async (input: PlanInput): Promise<Plan> => {
+    if (!client) {
+      const { default: Anthropic } = await import('@anthropic-ai/sdk');
+      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+    }
+    const user = `The film: ${JSON.stringify(input.project)}\n\nScript:\n${JSON.stringify(input.script)}\n\nNodes:\n${input.nodes.map((n) => `${n.key} | ${n.title} | ${n.made ? 'made' : 'not made yet'} | ${n.status}`).join('\n')}\n\nMessage from the person:\n${input.text}`;
+    const maxTokens = 4000;
+    const ceiling = Math.ceil(((PLAN_SYSTEM.length + user.length) / 2) * price.input + maxTokens * price.output);
+    const book = await options.spend.reserve('plan', model, ceiling);
+    let cost = ceiling;
+    try {
+      const message = await client.beta.messages.stream({
+        model,
+        max_tokens: maxTokens,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        thinking: { type: 'adaptive' },
+        output_config: { effort: 'low', format: { type: 'json_schema', schema: PLAN_SCHEMA } },
+        system: PLAN_SYSTEM,
+        messages: [{ role: 'user', content: user }],
+      }).finalMessage();
+      const u = message.usage as Record<string, number | null | undefined>;
+      const answered = PRICES[message.model] ?? price;
+      cost = ((u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)) * answered.input + (u.output_tokens ?? 0) * answered.output;
+      if (message.stop_reason !== 'end_turn') throw new Error('no usable answer: ' + message.stop_reason);
+      const reply = (message.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
+      return JSON.parse(reply) as Plan;
+    } finally {
+      await book(cost);
+    }
+  };
 }

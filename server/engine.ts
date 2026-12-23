@@ -18,12 +18,24 @@ export interface Env {
   db: Db;
   adapters: Adapters;
   files: Files;
+  /** Turns a sentence of the user into a list of nodes to make again. Without it the project page has no chat box. */
+  planner?: Planner;
   now?: () => Date;
   /** How often one job may be handed to a model before it counts as failed. */
   maxTries?: number;
   /** How many jobs of one user may be with a model at the same time. */
   perUser?: number;
 }
+
+export interface PlanInput {
+  text: string;
+  project: Project & { title: string };
+  script: Script | null;
+  nodes: { key: string; kind: string; title: string; status: Status; made: boolean }[];
+}
+/** What the planner proposes. `note` is the change in words the picture or text model will be given. */
+export interface Plan { reply: string; actions: { key: string; note: string }[] }
+export type Planner = (input: PlanInput) => Promise<Plan>;
 
 /** Something the caller did wrong or cannot do now. `code` is what the website turns into words. */
 export class Problem extends Error {
@@ -115,13 +127,23 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
   }
   const adapter = env.adapters[CAPABILITY[node.kind]];
   const ask = buildAsk(node.key, node.kind, project, node.kind === 'script' ? null : await scriptOf(env, project.id), up, adapter.limits, note);
+  // A picture made again with a change starts from the picture as it is, so that only the change differs.
+  if (note && ask.capability === 'image' && node.version_id && ask.refs.length < adapter.limits.refs) {
+    const now = await env.db.get<{ file: string | null }>('select file from video_versions where id = ?', node.version_id);
+    if (now?.file) {
+      ask.refs.push({ file: now.file, label: 'the current version of this picture' });
+      ask.prompt += ` Picture ${ask.refs.length} is the current version of this picture: change only what is asked for and keep everything else as it is.`;
+    }
+  }
+  // A script made again with a change keeps what was not asked to change: the model gets the script as it is now.
+  if (node.kind === 'script' && note) (ask.input as { previous?: Script | null }).previous = await scriptOf(env, project.id);
   return { ask, uses, ready: needs.every((n) => n.status === 'confirmed'), cost: adapter.price(ask) };
 }
 
 const RUNNABLE: Status[] = ['ready', 'review', 'confirmed', 'failed', 'stale'];
 
 /** Make a node, or make it again. `note` is what the user wants different this time. */
-export async function runNode(env: Env, user: string, nodeId: string, note = ''): Promise<{ cost: number }> {
+export async function runNode(env: Env, user: string, nodeId: string, note = '', quiet = false): Promise<{ cost: number }> {
   const { node, project } = await nodeOf(env, user, nodeId);
   if (!RUNNABLE.includes(node.status)) throw new Problem(node.status === 'waiting' ? 'not_ready' : 'busy', 409);
   const { ask, uses, ready, cost } = await prepare(env, node, project, note.slice(0, 500));
@@ -131,7 +153,8 @@ export async function runNode(env: Env, user: string, nodeId: string, note = '')
   await env.db.run(`insert into video_jobs (id, node_id, user_id, adapter, request, uses, status, held, note, created_at) values (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
     job, node.id, user, env.adapters[ask.capability].name, JSON.stringify(ask), JSON.stringify(uses), cost, note.slice(0, 500), at(env));
   await env.db.run(`update video_nodes set status = 'queued', error = null where id = ?`, node.id);
-  if (note) await say(env, project.id, 'user', 'note', { node: node.key, note: note.slice(0, 500) });
+  // A change that comes from an applied proposal is already written in the side column.
+  if (note && !quiet) await say(env, project.id, 'user', 'note', { node: node.key, note: note.slice(0, 500) });
   // What needs this node can no longer start: it is not confirmed any more.
   await settle(env, project.id);
   return { cost };
@@ -337,6 +360,68 @@ export async function tick(env: Env): Promise<number> {
     if (!busy?.n) await say(env, project, 'system', 'step_idle', { step });
   }
   return open;
+}
+
+/**
+ * A sentence from the user in the side column. The planner only proposes: which nodes to make again and with
+ * what change. Nothing is made and no credits move until the user applies the proposal.
+ */
+export async function chat(env: Env, user: string, projectId: string, text: string): Promise<void> {
+  if (!env.planner) throw new Problem('no_planner', 501);
+  const project = await projectOf(env, user, projectId);
+  const said = text.trim().slice(0, 1000);
+  if (said.length < 2) throw new Problem('bad_text');
+  const nodes = await nodesOf(env, projectId);
+  await say(env, projectId, 'user', 'chat', { text: said });
+  let plan: Plan;
+  try {
+    plan = await env.planner({
+      text: said,
+      project: { title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds },
+      script: await scriptOf(env, projectId),
+      nodes: nodes.map((n) => ({ key: n.key, kind: n.kind, title: n.title, status: n.status, made: !!n.version_id })),
+    });
+  } catch (e) {
+    await say(env, projectId, 'system', 'chat_failed', { error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    return;
+  }
+  // Only nodes of this project, each once, and never more than a handful at a time.
+  const byKey = new Map(nodes.map((n) => [n.key, n]));
+  const seen = new Set<string>();
+  const actions = [];
+  for (const a of (Array.isArray(plan.actions) ? plan.actions : []).slice(0, 12)) {
+    const n = byKey.get(String(a?.key));
+    if (!n || seen.has(n.key)) continue;
+    seen.add(n.key);
+    let price: number | null = null;
+    if (RUNNABLE.includes(n.status)) { try { price = (await prepare(env, n, project, String(a.note ?? ''))).cost; } catch { price = null; } }
+    actions.push({ node: n.id, key: n.key, kind: n.kind, title: n.title, note: String(a.note ?? '').slice(0, 500), price });
+  }
+  await say(env, projectId, 'system', 'plan', { reply: String(plan.reply ?? '').slice(0, 1000), actions, state: actions.length ? 'open' : 'none' });
+}
+
+/** Carries out a proposal, or puts it aside. Each node is started as if the user had pressed "make again" on it. */
+export async function settlePlan(env: Env, user: string, projectId: string, message: number, apply: boolean): Promise<{ started: number; skipped: number }> {
+  await projectOf(env, user, projectId);
+  const row = await env.db.get<{ id: number; detail: string }>(`select id, detail from video_messages where id = ? and project_id = ? and code = 'plan'`, message, projectId);
+  if (!row) throw new Problem('not_found', 404);
+  const detail = JSON.parse(row.detail) as { reply: string; state: string; actions: { node: string; note: string; done?: string }[] };
+  if (detail.state !== 'open') throw new Problem('plan_closed', 409);
+  let started = 0;
+  let skipped = 0;
+  if (apply) {
+    for (const a of detail.actions) {
+      try { await runNode(env, user, a.node, a.note, true); a.done = 'started'; started += 1; } catch (e) {
+        // One node that cannot start now (too few credits, still being made, what it needs is not settled) does not stop the others.
+        a.done = e instanceof Problem ? e.code : 'failed';
+        skipped += 1;
+        if (!(e instanceof Problem)) throw e;
+      }
+    }
+  }
+  detail.state = apply ? 'applied' : 'dismissed';
+  await env.db.run('update video_messages set detail = ? where id = ?', JSON.stringify(detail), row.id);
+  return { started, skipped };
 }
 
 /** Remembers where the user put nodes on the canvas. An empty list puts the whole project back to the automatic layout. */

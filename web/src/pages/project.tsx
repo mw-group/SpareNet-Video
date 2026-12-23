@@ -1,7 +1,7 @@
 // One project: on the left everything that has been made, step by step; on the right what happened and
 // what the project is waiting for now. The page asks again every second while something is being made.
 
-import { Check, History, LayoutGrid, Loader2, RefreshCw, Workflow, X } from 'lucide-react';
+import { Check, History, LayoutGrid, Loader2, RefreshCw, Send, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
@@ -12,7 +12,7 @@ import { Canvas } from './canvas';
 
 export const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
 
-export function ProjectPage({ id, onBalance }: { id: string; onBalance: () => void }) {
+export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: () => void; chat: boolean }) {
   const { t, has } = useT();
   const [view, setView] = useState<ProjectView | null>(null);
   const [error, setError] = useState('');
@@ -98,7 +98,8 @@ export function ProjectPage({ id, onBalance }: { id: string; onBalance: () => vo
       </div>
 
       <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
-        <Log messages={view.messages} stepName={stepName} />
+        <Log messages={view.messages} stepName={stepName} settle={(m, what) => act(`/projects/${id}/plans/${m}/${what}`)} />
+        {chat && <ChatBox send={(text) => act(`/projects/${id}/chat`, { text })} />}
         <div className="border-t border-line p-4">
           {error && <p className="mb-2 text-sm text-err">{error}</p>}
           <p className="text-sm">
@@ -117,21 +118,81 @@ export function ProjectPage({ id, onBalance }: { id: string; onBalance: () => vo
   );
 }
 
-function Log({ messages, stepName }: { messages: Message[]; stepName: (s: string | null) => string }) {
+function Log({ messages, stepName, settle }: { messages: Message[]; stepName: (s: string | null) => string; settle: (message: number, what: 'apply' | 'dismiss') => Promise<void> }) {
   const { t, has } = useT();
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
   return (
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
       {messages.map((m) => {
+        if (m.code === 'plan') return <PlanCard key={m.id} message={m} settle={settle} />;
         const key = 'msg.' + m.code;
         const text = has(key) ? t(key, { ...m.detail, step: stepName(m.detail.step ?? null) }) : m.code;
+        const failed = m.code === 'node_failed' || m.code === 'chat_failed';
         return (
-          <div key={m.id} className={cx('max-w-[90%] rounded-2xl px-3 py-2 text-sm', m.role === 'user' ? 'ml-auto bg-pri-s text-ink' : m.code === 'node_failed' ? 'bg-err/10 text-err' : 'bg-soft text-dim')}>{text}</div>
+          <div key={m.id} className={cx('max-w-[90%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap', m.role === 'user' ? 'ml-auto bg-pri-s text-ink' : failed ? 'bg-err/10 text-err' : 'bg-soft text-dim')}>{text}</div>
         );
       })}
       <div ref={end} />
     </div>
+  );
+}
+
+/** What the planner proposes for one sentence: its answer, the nodes it would make again, and the two choices. */
+function PlanCard({ message, settle }: { message: Message; settle: (message: number, what: 'apply' | 'dismiss') => Promise<void> }) {
+  const { t } = useT();
+  const [busy, setBusy] = useState(false);
+  const d = message.detail as { reply: string; state: 'open' | 'applied' | 'dismissed' | 'none'; actions: { key: string; kind: string; title: string; note: string; price: number | null; done?: string }[] };
+  const cost = d.actions.reduce((s, a) => s + (a.price ?? 0), 0);
+  const go = async (what: 'apply' | 'dismiss') => { setBusy(true); try { await settle(message.id, what); } finally { setBusy(false); } };
+  return (
+    <div className="max-w-[95%] space-y-2 rounded-2xl bg-soft px-3 py-2 text-sm">
+      <p className="whitespace-pre-wrap text-ink">{d.reply}</p>
+      {d.actions.length > 0 && (
+        <ul className="space-y-1.5">
+          {d.actions.map((a) => (
+            <li key={a.key} className="rounded-lg bg-card px-2.5 py-1.5">
+              <div className="flex items-center gap-2 text-[13px] font-medium">
+                <span className="min-w-0 flex-1 truncate">{t(('kind.' + a.kind) as Key, { title: a.title })}</span>
+                {a.price === null ? <span className="text-xs text-warn">{t('chat.cannot')}</span> : <span className="text-xs text-mute">{a.price}</span>}
+              </div>
+              <div className="text-xs text-dim">{a.note}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {d.state === 'open' && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          <Button size="sm" kind="primary" disabled={busy} onClick={() => void go('apply')}><Check size={13} />{t('chat.apply', { cost })}</Button>
+          <Button size="sm" kind="ghost" disabled={busy} onClick={() => void go('dismiss')}>{t('chat.dismiss')}</Button>
+        </div>
+      )}
+      {(d.state === 'applied' || d.state === 'dismissed') && <div className="text-xs text-mute">{t(('chat.' + d.state) as Key)}</div>}
+    </div>
+  );
+}
+
+function ChatBox({ send }: { send: (text: string) => Promise<void> }) {
+  const { t } = useT();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    const said = text.trim();
+    if (said.length < 2 || busy) return;
+    setBusy(true);
+    setText('');
+    try { await send(said); } finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void go(); }} className="border-t border-line p-3">
+      {busy && <p className="mb-2 flex items-center gap-2 text-xs text-mute"><Loader2 size={13} className="animate-spin" />{t('chat.thinking')}</p>}
+      <div className="flex items-end gap-2">
+        <textarea className={cx(inputClass, 'h-auto min-h-10 flex-1 resize-none py-2')} rows={2} maxLength={1000} value={text} placeholder={t('chat.placeholder')} disabled={busy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void go(); } }} />
+        <Button kind="primary" type="submit" disabled={busy || text.trim().length < 2} aria-label={t('chat.send')}><Send size={15} /></Button>
+      </div>
+    </form>
   );
 }
 

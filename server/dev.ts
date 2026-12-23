@@ -10,11 +10,11 @@ import { fileURLToPath } from 'node:url';
 import { supabaseAccounts } from './accounts.ts';
 import { fakeAdapters, type Adapters } from './adapters.ts';
 import { handle, type Deps } from './app.ts';
-import { claudeText } from './claude.ts';
+import { claudePlanner, claudeText } from './claude.ts';
 import { comfyVideo } from './comfy.ts';
 import { ffmpegCompose } from './compose.ts';
 import { ACCOUNTS } from './config.ts';
-import { tick } from './engine.ts';
+import { tick, type Planner } from './engine.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
 import { openaiImage } from './openai.ts';
@@ -29,7 +29,7 @@ import { spendGuard } from './spend.ts';
  *   VIDEO_COMPOSE=ffmpeg       the final cut joined by ffmpeg on this machine
  *   VIDEO_SPEND_LIMIT_USD=3    the most the paid models may cost in total; without it they are not used
  */
-function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): Adapters {
+function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner } {
   const env = resolve(here, '..', '.env');
   if (existsSync(env)) process.loadEnvFile(env);
   const e = process.env;
@@ -38,9 +38,12 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   const limit = Number(e.VIDEO_SPEND_LIMIT_USD ?? 0);
   const spend = spendGuard(db, Math.round(limit * 1_000_000));
   const using: string[] = [];
+  // The stand-in for the chat box: it proposes to make the script again with the sentence as the change.
+  let planner: Planner = async (input) => ({ reply: 'Stand-in planner: this would make the script again.', actions: [{ key: 'script', note: input.text }] });
   if (limit > 0 && e.VIDEO_TEXT === 'claude') {
     adapters.text = claudeText({ keyFile: e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key'), spend, model: e.VIDEO_TEXT_MODEL });
     using.push('text ' + adapters.text.name);
+    planner = claudePlanner({ keyFile: e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key'), spend, model: e.VIDEO_TEXT_MODEL });
   }
   if (limit > 0 && e.VIDEO_IMAGE === 'openai') {
     adapters.image = openaiImage({ keyFile: e.VIDEO_OPENAI_KEY_FILE ?? resolve(homedir(), 'keys', 'game-openai.key'), spend, load: files.get, model: e.VIDEO_IMAGE_MODEL });
@@ -55,7 +58,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
     using.push('compose ffmpeg');
   }
   console.log(using.length ? `video: real models in use: ${using.join(', ')}${limit > 0 ? `; spending limit ${limit} USD` : ''}` : 'video: stand-in models only');
-  return adapters;
+  return { adapters, planner };
 }
 
 export async function devApi(file?: string) {
@@ -64,7 +67,8 @@ export async function devApi(file?: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = openLocal(path);
   const files = localFiles(db);
-  const deps: Deps = { db, adapters: realOrFake(db, files, here), files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+  const { adapters, planner } = realOrFake(db, files, here);
+  const deps: Deps = { db, adapters, planner, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
   // The worker: one round of the job queue every half second, never two rounds at once.
   let busy = false;

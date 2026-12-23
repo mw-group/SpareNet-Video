@@ -27,7 +27,7 @@ export async function api<R = unknown>(path: string, body?: unknown, method?: 'G
 
 export interface Balance { balance: number; held: number; free: number }
 export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null }
-export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[] }
+export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean }
 export interface ProjectLine { id: string; title: string; aspect: string; seconds: number; created_at: string; nodes: number; confirmed: number }
 
 export type Status = 'waiting' | 'ready' | 'queued' | 'running' | 'review' | 'confirmed' | 'failed' | 'stale';
