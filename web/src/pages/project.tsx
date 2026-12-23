@@ -1,7 +1,7 @@
 // One project: on the left everything that has been made, step by step; on the right what happened and
 // what the project is waiting for now. The page asks again every second while something is being made.
 
-import { Check, History, ImageUp, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Workflow, X } from 'lucide-react';
+import { Check, Coins, History, ImageUp, Images, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, PICTURE_KINDS, api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
@@ -9,6 +9,7 @@ import { errorText } from '../main';
 import { Link } from '../router';
 import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
 import { Canvas } from './canvas';
+import { LibraryGrid } from './more';
 import { EntryEditor, ScriptEditor, hasEntry } from './script-editor';
 
 export const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
@@ -66,6 +67,10 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
             <h1 className="truncate text-lg font-semibold">{view.project.title}</h1>
             <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s · {view.project.idea}</p>
           </div>
+          <Link to="/credits" title={t('app.credits')} className="flex items-center gap-1.5 rounded-full bg-soft px-3 py-1.5 text-xs text-dim hover:text-ink">
+            <Coins size={14} aria-hidden /><span className="font-semibold text-ink tabular-nums">{view.balance.free.toLocaleString()}</span>
+            {view.balance.held > 0 && <span className="text-mute">{t('app.held', { n: view.balance.held })}</span>}
+          </Link>
           <div className="flex rounded-full bg-soft p-0.5">
             {(['canvas', 'list'] as const).map((m) => (
               <button key={m} type="button" onClick={() => choose(m)} className={cx('flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', mode === m ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
@@ -302,7 +307,9 @@ const OWN_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 /** A picture of the user's own for one node: used as it is, or as the model for a new picture made with a prompt. */
 function OwnModal({ node, close, done }: { node: Node; close: () => void; done: () => Promise<void> }) {
   const { t, has } = useT();
-  const [file, setFile] = useState<{ mime: string; data: string; url: string } | null>(null);
+  // Either a file from this device (mime + data) or a picture of the library (from).
+  const [file, setFile] = useState<{ mime?: string; data?: string; from?: string; url: string } | null>(null);
+  const [picking, setPicking] = useState(false);
   const [prompt, setPrompt] = useState(node.own?.prompt ?? '');
   const [exact, setExact] = useState(node.own?.exact ?? false);
   const [error, setError] = useState('');
@@ -340,6 +347,12 @@ function OwnModal({ node, close, done }: { node: Node; close: () => void; done: 
           <span>{t('own.pick')}</span>
           <input type="file" accept={OWN_TYPES.join(',')} className="hidden" onChange={(e) => choose(e.target.files?.[0])} />
         </label>
+        <Button size="sm" onClick={() => setPicking(true)}><Images size={14} aria-hidden />{t('lib.pick')}</Button>
+        {picking && (
+          <Modal title={t('lib.pick')} close={() => setPicking(false)} closeLabel={t('node.close')} wide>
+            <LibraryGrid small pick={(i) => { setFile({ from: i.id, url: i.file }); setError(''); setPicking(false); }} />
+          </Modal>
+        )}
         <textarea className={cx(inputClass, 'resize-none')} rows={3} maxLength={1000} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('own.prompt')} aria-label={t('own.prompt')} />
         <label className={cx('flex items-center gap-2 text-sm', words ? 'text-dim' : 'text-mute')}>
           <input type="checkbox" checked={exact} disabled={!words} onChange={(e) => setExact(e.target.checked)} />{t('own.exact')}
@@ -348,8 +361,8 @@ function OwnModal({ node, close, done }: { node: Node; close: () => void; done: 
         {error && <p className="text-sm text-err">{error}</p>}
         <div className="flex flex-wrap gap-2">
           {words
-            ? <Button kind="primary" disabled={!file || busy || node.price === null} onClick={() => file && void send({ mime: file.mime, data: file.data, prompt: words, exact })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.make', { n: node.price ?? 0 })}</Button>
-            : <Button kind="primary" disabled={!file || busy} onClick={() => file && void send({ mime: file.mime, data: file.data })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.asIs')}</Button>}
+            ? <Button kind="primary" disabled={!file || busy || node.price === null} onClick={() => file && void send({ mime: file.mime, data: file.data, from: file.from, prompt: words, exact })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.make', { n: node.price ?? 0 })}</Button>
+            : <Button kind="primary" disabled={!file || busy} onClick={() => file && void send({ mime: file.mime, data: file.data, from: file.from })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.asIs')}</Button>}
         </div>
       </div>
     </Modal>

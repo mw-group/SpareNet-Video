@@ -1,4 +1,4 @@
-import { BadgeCheck, Coins, FolderOpen, Globe, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck, Sparkles } from 'lucide-react';
+import { BadgeCheck, Coins, FolderOpen, Globe, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
@@ -6,8 +6,9 @@ import { ApiError, api, type Config, type Me } from './api';
 import { LANGS, setLang, useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { ListPage, ProjectsPage } from './pages/list';
+import { CreditsPage, LibraryPage, TemplatesPage } from './pages/more';
 import { ProjectPage } from './pages/project';
-import { Link, Router, match, usePath } from './router';
+import { Link, Router, match, useLocationKey, usePath } from './router';
 import { Button, cx, inputClass } from './ui';
 
 /** What to show a person when a call fails. */
@@ -73,6 +74,7 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
 function App() {
   const { t, lang } = useT();
   const path = usePath();
+  const place = useLocationKey();
   const [me, setMe] = useState<Me | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
   const load = useCallback(() => { void api<Me>('/me').then(setMe, () => setMe({ user: null, balance: null })); }, []);
@@ -90,19 +92,23 @@ function App() {
   if (!me.user) {
     return (
       <div className="flex h-full flex-col">
-        <header className="flex h-14 shrink-0 items-center gap-4 px-4"><span className="text-base font-semibold">{t('app.name')}</span><div className="flex-1" />{langs}</header>
+        <header className="flex h-14 shrink-0 items-center gap-4 px-4"><span className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}</span><div className="flex-1" />{langs}</header>
         <main className="min-h-0 flex-1"><SignIn config={config} done={load} /></main>
       </div>
     );
   }
   return (
     <div className="flex h-full">
-      <Side me={me} config={config} path={path} narrow={!!project} langs={langs} reload={load} />
+      {/* A project's page is all canvas: no menu there. */}
+      {!project && <Side me={me} config={config} path={path} langs={langs} reload={load} />}
       <main className="min-h-0 min-w-0 flex-1">
         {me.admin && path.startsWith('/admin') ? <AdminPage />
           : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} />
           : path === '/projects' ? <ProjectsPage />
-          : <ListPage config={config} />}
+          : path === '/library' ? <LibraryPage />
+          : path === '/templates' ? <TemplatesPage />
+          : path === '/credits' ? <CreditsPage devLogin={config.devLogin} reload={load} />
+          : <ListPage key={place} config={config} />}
       </main>
     </div>
   );
@@ -110,31 +116,29 @@ function App() {
 
 /**
  * The menu down the left side: where one can go, and at the foot the credits, the language and the way out.
- * It can be folded to a strip of icons, and is always folded on a project's page, where the canvas needs the room.
+ * It can be folded to a strip of icons.
  */
-function Side({ me, config, path, narrow, langs, reload }: { me: Me; config: Config; path: string; narrow: boolean; langs: ReactNode; reload: () => void }) {
+function Side({ me, config, path, langs, reload }: { me: Me; config: Config; path: string; langs: ReactNode; reload: () => void }) {
   const { t, lang } = useT();
   const [folded, setFolded] = useState(() => localStorage.getItem('video.menu') === 'folded');
-  const small = narrow || folded;
+  const small = folded;
   const fold = () => setFolded((f) => { localStorage.setItem('video.menu', f ? 'open' : 'folded'); return !f; });
   const row = 'flex h-10 items-center gap-3 rounded-xl text-sm ' + (small ? 'w-10 justify-center' : 'px-3');
-  const item = (to: string | null, icon: ReactNode, label: string, on = false) => to
-    ? <Link key={label} to={to} title={small ? label : undefined} className={cx(row, on ? 'bg-pri-s text-ink' : 'text-dim hover:bg-soft hover:text-ink')}><span className={on ? 'text-pri' : ''}>{icon}</span>{!small && <span className="truncate">{label}</span>}</Link>
-    // Not built yet: named, so that one can see what is coming, but not a link.
-    : <div key={label} aria-disabled="true" title={small ? `${label}（${t('nav.soon')}）` : undefined} className={cx(row, 'cursor-default text-mute')}>{icon}{!small && <><span className="min-w-0 flex-1 truncate">{label}</span><span className="rounded-full bg-soft px-2 py-0.5 text-[10px]">{t('nav.soon')}</span></>}</div>;
+  const item = (to: string, icon: ReactNode, label: string, on = false) => (
+    <Link key={label} to={to} title={small ? label : undefined} className={cx(row, on ? 'bg-pri-s text-ink' : 'text-dim hover:bg-soft hover:text-ink')}><span className={on ? 'text-pri' : ''}>{icon}</span>{!small && <span className="truncate">{label}</span>}</Link>
+  );
   const next = LANGS[(LANGS.findIndex((l) => l.id === lang) + 1) % LANGS.length];
   return (
     <nav aria-label={t('nav.menu')} className={cx('flex shrink-0 flex-col gap-1 border-r border-line bg-panel py-3 transition-[width]', small ? 'w-[60px] items-center px-2.5' : 'w-56 px-3')}>
       <div className={cx('mb-2 flex h-10 items-center', small ? 'justify-center' : 'gap-2 px-1')}>
-        {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><Sparkles size={18} className="text-pri" />{t('app.name')}</Link>}
-        {!narrow && <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
-        {narrow && <Link to="/" title={t('app.name')} className="inline-flex h-9 w-9 items-center justify-center text-pri"><Sparkles size={18} /></Link>}
+        {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}</Link>}
+        <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
       </div>
       {item('/', <Plus size={17} />, t('nav.new'), path === '/')}
-      {item('/projects', <FolderOpen size={17} />, t('nav.projects'), path === '/projects' || path.startsWith('/p/'))}
-      {item(null, <Images size={17} />, t('nav.assets'))}
-      {item(null, <LayoutTemplate size={17} />, t('nav.templates'))}
-      {item(null, <Coins size={17} />, t('nav.credits'))}
+      {item('/projects', <FolderOpen size={17} />, t('nav.projects'), path === '/projects')}
+      {item('/library', <Images size={17} />, t('nav.assets'), path === '/library')}
+      {item('/templates', <LayoutTemplate size={17} />, t('nav.templates'), path === '/templates')}
+      {item('/credits', <Coins size={17} />, t('nav.credits'), path === '/credits')}
       <div className="flex-1" />
       {me.balance && (small
         ? <div title={`${t('app.credits')} ${me.balance.free.toLocaleString()}`} className="flex w-10 flex-col items-center text-[10px] leading-tight text-dim"><BadgeCheck size={15} className="text-pri" /><span className="font-semibold text-ink">{me.balance.free >= 10000 ? Math.floor(me.balance.free / 1000) + 'k' : me.balance.free}</span></div>

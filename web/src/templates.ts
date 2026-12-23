@@ -1,0 +1,58 @@
+// Ready starting points for a film: an idea with a blank or two to change, a look, a length and a shape.
+// Picking one fills the form of the start page; nothing is made until the user presses Create.
+
+type Words = { ja: string; zh: string; en: string };
+export type Template = { id: string; style: string; seconds: number; aspect: string; title: Words; idea: Words };
+
+const w = (ja: string, zh: string, en: string): Words => ({ ja, zh, en });
+
+export const TEMPLATES: Template[] = [
+  { id: 'kids_science', style: 'kids_flat', seconds: 30, aspect: '16:9',
+    title: w('子ども向け科学', '儿童科普', 'Science for children'),
+    idea: w('好奇心いっぱいの子ぎつねが「どうして雨はふるの？」と博士フクロウにたずね、雲の中を旅して答えを見つける。', '好奇的小狐狸问猫头鹰博士“为什么会下雨？”，于是钻进云里旅行，找到了答案。', 'A curious little fox asks Doctor Owl why it rains, then travels through a cloud to find the answer.') },
+  { id: 'vegetable', style: 'clay', seconds: 30, aspect: '16:9',
+    title: w('野菜のおはなし', '蔬菜小故事', 'A vegetable story'),
+    idea: w('にんじんが苦手な子のお皿の上で、にんじんの妖精が自分の育った畑のことを楽しく話して聞かせる。', '不爱吃胡萝卜的孩子的盘子上，胡萝卜小精灵开心地讲起自己长大的菜园。', 'On the plate of a child who dislikes carrots, a carrot fairy cheerfully tells of the field where it grew.') },
+  { id: 'picture_book', style: 'watercolor', seconds: 60, aspect: '16:9',
+    title: w('絵本のよみきかせ', '绘本故事', 'Picture-book story'),
+    idea: w('ねむれない子グマが、お月さまをさがして夜の森を歩き、森のなかまに出会いながら、さいごは安心してねむる。', '睡不着的小熊走进夜晚的森林去找月亮，一路遇见森林里的伙伴，最后安心地睡着了。', 'A bear cub who cannot sleep walks through the night forest looking for the moon, meets friends on the way and at last falls asleep.') },
+  { id: 'product', style: 'film3d', seconds: 15, aspect: '16:9',
+    title: w('商品紹介', '产品介绍', 'Product introduction'),
+    idea: w('新しい水筒の紹介。山道を歩く人がひと口飲んで笑顔になり、水筒がきらりと光る。最後に商品が正面に大きく映る。', '介绍一款新水壶。走山路的人喝了一口露出笑容，水壶闪了一下光。最后产品正面大大地出现在画面中。', 'Introducing a new water bottle: a hiker takes a sip and smiles, the bottle gleams, and at the end the product fills the frame.') },
+  { id: 'shop_short', style: 'live', seconds: 15, aspect: '9:16',
+    title: w('お店の縦型ショート', '店铺竖屏短片', 'Vertical short for a shop'),
+    idea: w('朝のパン屋。焼きたてのパンが窯から出され、湯気が立ち、店主が笑顔で棚に並べる。最後に店の外観。', '清晨的面包店。刚出炉的面包冒着热气，店主笑着把它们摆上货架。最后是店铺的外景。', 'A bakery in the morning: bread comes steaming out of the oven, the owner smiles and lines the shelf, and the last shot shows the shop front.') },
+  { id: 'greeting', style: 'papercut', seconds: 10, aspect: '1:1',
+    title: w('季節のあいさつ', '节日祝福', 'Seasonal greeting'),
+    idea: w('お正月のあいさつ。雪の町に初日の出がのぼり、うさぎが門松のそばでおじぎをする。', '新年祝福。雪中小镇升起新年的第一缕阳光，小兔子在门松旁鞠躬问好。', 'A new-year greeting: the first sunrise comes up over a snowy town and a rabbit bows beside the gate decoration.') },
+  { id: 'birthday', style: 'felt', seconds: 15, aspect: '9:16',
+    title: w('誕生日メッセージ', '生日祝福', 'Birthday message'),
+    idea: w('森の動物たちがこっそりケーキを運び、ろうそくに火をつけて「おめでとう」と声をそろえる。', '森林里的小动物们悄悄抬来蛋糕，点上蜡烛，齐声说“生日快乐”。', 'Forest animals secretly carry in a cake, light the candles and say happy birthday together.') },
+  { id: 'travel', style: 'retro_poster', seconds: 30, aspect: '16:9',
+    title: w('旅のプロモーション', '旅行宣传', 'Travel promotion'),
+    idea: w('海辺の小さな町の一日。朝の港、昼の坂道の商店街、夕方の灯台、夜の祭り。', '海边小镇的一天：清晨的港口、中午坡道上的商店街、傍晚的灯塔、夜晚的祭典。', 'One day in a small seaside town: the harbour at dawn, the sloping shopping street at noon, the lighthouse at dusk, a festival at night.') },
+  { id: 'wuxia_short', style: 'wuxia', seconds: 30, aspect: '16:9',
+    title: w('武侠ショート', '武侠短片', 'Wuxia short'),
+    idea: w('竹林で若い剣士が師匠の最後の教えを思い出し、霧の中から現れた相手と一太刀だけ交える。', '竹林中，年轻的剑客想起师父最后的教诲，与雾中现身的对手只交手一剑。', 'In a bamboo forest a young swordsman recalls his master\'s last lesson and trades a single stroke with a rival who steps out of the mist.') },
+  { id: 'ancient_romance', style: 'ancient_cn', seconds: 30, aspect: '9:16',
+    title: w('古装ロマンス', '古装爱情', 'Period romance'),
+    idea: w('灯籠祭りの夜、橋の上ですれ違った二人が、落とした扇をきっかけに言葉を交わす。', '灯会之夜，桥上擦肩而过的两个人，因为一把掉落的扇子说上了话。', 'On the night of the lantern festival two people pass on a bridge, and a dropped fan gets them talking.') },
+  { id: 'cyber_trailer', style: 'cyberpunk', seconds: 30, aspect: '16:9',
+    title: w('SF 予告編', '科幻预告片', 'Sci-fi trailer'),
+    idea: w('雨のネオン街で、配達ロボットが届け先のない荷物の持ち主をさがす。予告編のようにテンポよく。', '雨夜的霓虹街头，送货机器人寻找一件没有收件人的包裹的主人。节奏像预告片一样快。', 'In a rainy neon city a delivery robot looks for the owner of a parcel with no address, cut fast like a trailer.') },
+  { id: 'anime_op', style: 'anime_modern', seconds: 30, aspect: '16:9',
+    title: w('アニメのオープニング風', '动画片头风', 'Anime opening'),
+    idea: w('高校の屋上から始まる。主人公が走り出し、仲間が一人ずつ加わり、最後は全員で夕焼けの空を見上げる。', '从高中天台开始。主角跑了起来，伙伴一个个加入，最后所有人一起仰望晚霞。', 'It starts on a school roof: the hero breaks into a run, friends join one by one, and at the end they all look up at the sunset sky.') },
+  { id: 'explain', style: 'flat', seconds: 30, aspect: '16:9',
+    title: w('サービス説明', '服务讲解', 'Service explainer'),
+    idea: w('書類の山に困っている小さな会社の人が、新しいツールを使いはじめ、机の上がすっきりして早く帰れるようになる。', '被成堆文件困扰的小公司职员用上了新工具，桌面变整洁了，也能早点下班了。', 'Someone at a small company is buried in paperwork, starts using a new tool, and ends up with a clear desk and an early evening.') },
+  { id: 'history', style: 'ink', seconds: 60, aspect: '16:9',
+    title: w('歴史ものがたり', '历史小故事', 'A story from history'),
+    idea: w('昔の旅人が山を越えて都へ手紙を届ける。川、峠、宿場を通り、季節が春から冬へ移っていく。', '古时的旅人翻山越岭把一封信送往都城，途经河流、山口和驿站，季节从春天走到冬天。', 'A traveller of old carries a letter over the mountains to the capital, past rivers, passes and inns, while the seasons turn from spring to winter.') },
+  { id: 'music_video', style: 'synthwave', seconds: 30, aspect: '16:9',
+    title: w('ミュージックビデオ', '音乐影像', 'Music video'),
+    idea: w('夜のハイウェイを走る一台の車。街の光が流れ、朝日が見えたところで終わる。', '一辆车行驶在夜晚的高速公路上，城市的灯光向后流动，在看见朝阳的那一刻结束。', 'A single car on a night highway, city lights streaming past, ending as the sunrise comes into view.') },
+  { id: 'pet', style: 'storybook3d', seconds: 15, aspect: '9:16',
+    title: w('ペットの一日', '宠物的一天', 'A pet\'s day'),
+    idea: w('留守番中の猫が、こっそり部屋を探検して小さな冒険をし、飼い主が帰るころには何もなかった顔でねている。', '独自看家的猫悄悄在房间里探险，经历了一场小冒险，主人回来时它已经若无其事地睡着了。', 'A cat left home alone explores the room, has a small adventure, and is innocently asleep by the time the owner returns.') },
+];

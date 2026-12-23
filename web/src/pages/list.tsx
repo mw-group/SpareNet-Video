@@ -7,6 +7,7 @@ import { useT, type Key, type Lang } from '../i18n';
 import { errorText } from '../main';
 import { Link, navigate } from '../router';
 import { STYLES, STYLE_GROUPS, type StyleGroup } from '../styles';
+import { TEMPLATES } from '../templates';
 import { Button, cx, inputClass } from '../ui';
 
 /** Style cards. `words` is what the models are told; the label shown comes from the text table. */
@@ -28,13 +29,15 @@ function ago(iso: string, lang: Lang): string {
 export function ListPage({ config }: { config: Config }) {
   const { t, has, lang } = useT();
   const [projects, setProjects] = useState<ProjectLine[] | null>(null);
-  const [idea, setIdea] = useState('');
-  const [picked, setPicked] = useState('');
+  // A template picked on its page arrives as ?template=<id> and fills the form once.
+  const [from] = useState(() => TEMPLATES.find((p) => p.id === new URLSearchParams(location.search).get('template')));
+  const [idea, setIdea] = useState(from ? from.idea[lang] : '');
+  const [picked, setPicked] = useState(from?.style ?? '');
   const [style, setStyle] = useState('');
-  const [group, setGroup] = useState<StyleGroup>('anime');
+  const [group, setGroup] = useState<StyleGroup>(STYLES.find((s) => s.id === from?.style)?.group ?? 'anime');
   const chosen = STYLES.find((s) => s.id === picked);
-  const [seconds, setSeconds] = useState(30);
-  const [aspect, setAspect] = useState(config.aspects[0]);
+  const [seconds, setSeconds] = useState(from?.seconds ?? 30);
+  const [aspect, setAspect] = useState(from && config.aspects.includes(from.aspect) ? from.aspect : config.aspects[0]);
   const [credits, setCredits] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -78,6 +81,7 @@ export function ListPage({ config }: { config: Config }) {
           </header>
 
           <form onSubmit={(e) => { e.preventDefault(); void create(); }} className="mt-8 rounded-3xl border border-line bg-card/90 p-5 shadow-2xl shadow-black/30 backdrop-blur">
+            {from && <p className="mb-2 rounded-xl bg-pri-s px-3 py-2 text-xs text-ink">{t('tpl.filled', { name: from.title[lang] })}</p>}
             <textarea className={cx(inputClass, 'h-28 resize-none border-transparent bg-transparent px-1 text-base focus:border-transparent')} aria-label={t('new.idea')} placeholder={t('new.idea')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
             <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
               <span className="inline-flex items-center gap-1 text-xs text-mute"><Sparkles size={13} aria-hidden />{t('new.try')}</span>
