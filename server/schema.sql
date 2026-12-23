@@ -1,0 +1,117 @@
+-- Every table of this service starts with video_. The shared account system is never written to.
+
+-- A local copy of who has signed in here: id and e-mail come from the shared account system.
+create table if not exists video_users (
+  id text primary key,
+  email text not null unique,
+  name text not null,
+  created_at text not null
+);
+
+create table if not exists video_sessions (
+  token text primary key,
+  user_id text not null references video_users(id),
+  expires_at text not null
+);
+
+create table if not exists video_projects (
+  id text primary key,
+  user_id text not null references video_users(id),
+  title text not null,
+  idea text not null,
+  style text not null,
+  aspect text not null,
+  seconds integer not null,
+  created_at text not null
+);
+create index if not exists video_projects_user on video_projects(user_id, created_at);
+
+-- One thing that gets made: the script, a character's design, a shot's video, the final film.
+-- key names it inside its project (for example "char:c1:design") and survives a new script.
+create table if not exists video_nodes (
+  id text primary key,
+  project_id text not null references video_projects(id),
+  step text not null,
+  kind text not null,
+  key text not null,
+  title text not null,
+  status text not null,
+  version_id text,
+  sort integer not null default 0,
+  error text,
+  unique (project_id, key)
+);
+
+-- node_id needs on_id to be confirmed before it can be made.
+create table if not exists video_deps (
+  node_id text not null references video_nodes(id),
+  on_id text not null references video_nodes(id),
+  primary key (node_id, on_id)
+);
+
+-- Making a node again adds a version; older ones stay. uses = which version of each needed node went in.
+create table if not exists video_versions (
+  id text primary key,
+  node_id text not null references video_nodes(id),
+  n integer not null,
+  data text not null,
+  file text,
+  mime text,
+  uses text not null,
+  model text not null,
+  cost integer not null,
+  note text not null default '',
+  created_at text not null
+);
+create index if not exists video_versions_node on video_versions(node_id, n);
+
+-- One call to a model. held = credits set aside for it until it ends.
+create table if not exists video_jobs (
+  id text primary key,
+  node_id text not null references video_nodes(id),
+  user_id text not null references video_users(id),
+  adapter text not null,
+  request text not null,
+  uses text not null,
+  external_id text,
+  status text not null,
+  tries integer not null default 0,
+  held integer not null,
+  note text not null default '',
+  error text,
+  created_at text not null,
+  done_at text
+);
+create index if not exists video_jobs_open on video_jobs(status, created_at);
+
+-- What the project's side column shows: what happened, in order.
+create table if not exists video_messages (
+  id integer primary key autoincrement,
+  project_id text not null references video_projects(id),
+  role text not null,
+  code text not null,
+  detail text not null default '{}',
+  created_at text not null
+);
+
+-- Credits. The balance of a user is the sum of amount; what is set aside for running jobs is the sum of held.
+create table if not exists video_ledger (
+  id integer primary key autoincrement,
+  user_id text not null references video_users(id),
+  kind text not null,
+  amount integer not null,
+  held integer not null,
+  job_id text,
+  note text not null default '',
+  created_at text not null
+);
+create index if not exists video_ledger_user on video_ledger(user_id);
+
+-- Pictures, clips and sound made locally. In production these go to object storage instead.
+create table if not exists video_files (
+  id text primary key,
+  mime text not null,
+  encoding text not null,
+  body text not null,
+  created_at text not null
+);

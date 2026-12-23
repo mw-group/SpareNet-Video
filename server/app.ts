@@ -1,0 +1,138 @@
+// The video service API. One function, Request in and Response out, so the same code runs under Node
+// (local development) and on a hosted platform (production). All routes live under /api/.
+// This file has no Node imports.
+
+import type { Db } from './db.ts';
+import { ASPECTS, Problem, confirmNode, confirmStep, createProject, listProjects, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { balanceOf, topUp } from './ledger.ts';
+import { STEPS } from './steps.ts';
+
+export interface Deps extends Env {
+  /** Checks a sign-in token of the shared SpareNets account system. Null when the token is not valid. */
+  verifyAccount?: (token: string) => Promise<{ id: string; email: string; name: string } | null>;
+  /** Address and publishable key of the account system, handed to the browser so it can show the sign-in form. */
+  accounts?: { url: string; key: string };
+  /** Development only: sign in by e-mail alone and add test credits. Never set in production. */
+  devLogin?: boolean;
+}
+
+interface User { id: string; email: string; name: string }
+const COOKIE = 'vd_session';
+const SESSION_DAYS = 30;
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+
+function cookieOf(req: Request): string {
+  const m = (req.headers.get('cookie') ?? '').match(new RegExp(`(?:^|; )${COOKIE}=([^;]+)`));
+  return m ? m[1] : '';
+}
+
+async function userOf(db: Db, req: Request, now: Date): Promise<User | null> {
+  const token = cookieOf(req);
+  if (!token) return null;
+  const u = await db.get<User & { expires_at: string }>('select u.id, u.email, u.name, s.expires_at from video_sessions s join video_users u on u.id = s.user_id where s.token = ?', token);
+  return u && u.expires_at > now.toISOString() ? { id: u.id, email: u.email, name: u.name } : null;
+}
+
+async function signIn(db: Db, who: User, now: Date): Promise<Response> {
+  await db.run('insert into video_users (id, email, name, created_at) values (?, ?, ?, ?) on conflict(id) do update set email = excluded.email, name = excluded.name', who.id, who.email, who.name, now.toISOString());
+  const token = crypto.randomUUID() + crypto.randomUUID();
+  await db.run('insert into video_sessions (token, user_id, expires_at) values (?, ?, ?)', token, who.id, new Date(now.getTime() + SESSION_DAYS * 86400_000).toISOString());
+  return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
+}
+
+export async function handle(req: Request, deps: Deps): Promise<Response> {
+  try {
+    return await route(req, deps);
+  } catch (e) {
+    if (e instanceof Problem) return json({ error: e.code }, e.status);
+    console.error(e);
+    return json({ error: 'internal' }, 500);
+  }
+}
+
+async function route(req: Request, deps: Deps): Promise<Response> {
+  const { db } = deps;
+  const now = deps.now?.() ?? new Date();
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/\/+$/, '');
+  const post = req.method === 'POST';
+  const get = req.method === 'GET';
+  const body = async () => { try { return (await req.json()) as Record<string, unknown>; } catch { return {}; } };
+  let m: RegExpMatchArray | null;
+
+  // Pictures and clips made locally. Addresses are unguessable; the files carry nothing but what was generated.
+  if (get && (m = path.match(/^\/api\/files\/([0-9a-f-]{36})$/))) {
+    const f = await db.get<{ mime: string; encoding: string; body: string }>('select mime, encoding, body from video_files where id = ?', m[1]);
+    if (!f) return json({ error: 'not_found' }, 404);
+    const bytes = f.encoding === 'base64' ? Uint8Array.from(atob(f.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(f.body);
+    // A generated SVG must never be able to run script when opened on its own.
+    return new Response(bytes, { headers: { 'content-type': f.mime, 'cache-control': 'private, max-age=31536000, immutable', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'", 'x-content-type-options': 'nosniff' } });
+  }
+
+  if (get && path === '/api/config') return json({ accounts: deps.accounts ?? null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS });
+
+  if (post && path === '/api/session') {
+    const b = await body();
+    if (deps.devLogin && typeof b.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(b.email)) {
+      const email = b.email.toLowerCase();
+      const old = await db.get<{ id: string }>('select id from video_users where email = ?', email);
+      return signIn(db, { id: old?.id ?? 'dev-' + crypto.randomUUID(), email, name: email.split('@')[0] }, now);
+    }
+    if (typeof b.token === 'string' && deps.verifyAccount) {
+      const who = await deps.verifyAccount(b.token);
+      if (!who) throw new Problem('bad_token', 401);
+      return signIn(db, who, now);
+    }
+    throw new Problem('bad_request');
+  }
+  if (req.method === 'DELETE' && path === '/api/session') {
+    await db.run('delete from video_sessions where token = ?', cookieOf(req));
+    return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
+  }
+
+  const user = await userOf(db, req, now);
+  if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null });
+  if (!user) throw new Problem('sign_in', 401);
+
+  // Changing anything needs a request made by our own pages, not by a form on another site.
+  if (!get) {
+    const origin = req.headers.get('origin');
+    if (origin && new URL(origin).host !== url.host) throw new Problem('bad_origin', 403);
+  }
+
+  if (post && path === '/api/dev/topup') {
+    if (!deps.devLogin) throw new Problem('not_found', 404);
+    const amount = Number((await body()).amount);
+    if (!Number.isInteger(amount) || amount < 1 || amount > 100000) throw new Problem('bad_amount');
+    await topUp(db, user.id, amount, 'test credits', now.toISOString());
+    return json({ balance: await balanceOf(db, user.id) });
+  }
+
+  if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
+  if (post && path === '/api/projects') return json({ id: await createProject(deps, user.id, await body()) });
+
+  if ((m = path.match(/^\/api\/projects\/([0-9a-f-]{36})(?:\/(run-step|confirm-step))?$/))) {
+    if (get && !m[2]) return json(await view(deps, user.id, m[1]));
+    if (post && m[2]) {
+      const step = String((await body()).step ?? '');
+      if (!(STEPS as readonly string[]).includes(step)) throw new Problem('bad_step');
+      return json(m[2] === 'run-step' ? await runStep(deps, user.id, m[1], step) : await confirmStep(deps, user.id, m[1], step));
+    }
+  }
+
+  if ((m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/(run|confirm|use|script|versions)$/))) {
+    const [, node, what] = m;
+    if (get && what === 'versions') return json({ versions: await versionsOf(deps, user.id, node) });
+    if (post) {
+      const b = await body();
+      if (what === 'run') return json(await runNode(deps, user.id, node, typeof b.note === 'string' ? b.note : ''));
+      if (what === 'confirm') { await confirmNode(deps, user.id, node); return json({ ok: true }); }
+      if (what === 'use') { await useVersion(deps, user.id, node, String(b.version ?? '')); return json({ ok: true }); }
+      if (what === 'script') { await writeScript(deps, user.id, node, b.script); return json({ ok: true }); }
+    }
+  }
+
+  return json({ error: 'not_found' }, 404);
+}

@@ -1,0 +1,8 @@
+{
+  "name": "sparenets-video",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test server/test.ts"
+  }
+}
