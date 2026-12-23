@@ -35,7 +35,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { void load(); }, [load]);
-  const working = !!view?.nodes.some((n) => n.status === 'queued' || n.status === 'running');
+  const working = !!view?.nodes.some((n) => n.status === 'queued' || n.status === 'running') || !!view?.refresh.running;
   useEffect(() => {
     if (!working) return;
     const timer = setInterval(() => void load(), 1000);
@@ -98,7 +98,24 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
       </div>
 
       <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
-        <Log messages={view.messages} stepName={stepName} settle={(m, what) => act(`/projects/${id}/plans/${m}/${what}`)} />
+        <Log messages={view.messages} stepName={stepName} settle={(m, what) => act(`/projects/${id}/plans/${m}/${what}`)} retry={chat ? (text) => act(`/projects/${id}/chat`, { text }) : undefined} />
+        {(view.refresh.count > 0 || view.refresh.running > 0) && (
+          <div className="border-t border-line bg-warn/5 p-3 text-sm">
+            {view.refresh.running > 0 ? (
+              <>
+                <p className="flex items-center gap-2"><Loader2 size={14} className="animate-spin text-warn" />{t('refresh.running', { n: view.refresh.running })}</p>
+                {!view.nodes.some((n) => n.status === 'queued' || n.status === 'running') && <p className="mt-1 text-xs text-warn">{t('refresh.blocked')}</p>}
+                <Button size="sm" kind="ghost" className="mt-2" onClick={() => void act(`/projects/${id}/refresh`, { stop: true })}>{t('refresh.stop')}</Button>
+              </>
+            ) : (
+              <>
+                <p>{t('refresh.offer', { count: view.refresh.count })}</p>
+                <p className="mt-1 text-xs text-mute">{t('refresh.hint')}</p>
+                <Button size="sm" kind="primary" className="mt-2" onClick={() => void act(`/projects/${id}/refresh`)}><RefreshCw size={13} />{t('refresh.run', { cost: view.refresh.cost })}</Button>
+              </>
+            )}
+          </div>
+        )}
         {chat && <ChatBox send={(text) => act(`/projects/${id}/chat`, { text })} />}
         <div className="border-t border-line p-4">
           {error && <p className="mb-2 text-sm text-err">{error}</p>}
@@ -118,7 +135,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
   );
 }
 
-function Log({ messages, stepName, settle }: { messages: Message[]; stepName: (s: string | null) => string; settle: (message: number, what: 'apply' | 'dismiss') => Promise<void> }) {
+function Log({ messages, stepName, settle, retry }: { messages: Message[]; stepName: (s: string | null) => string; settle: (message: number, what: 'apply' | 'dismiss') => Promise<void>; retry?: (text: string) => Promise<void> }) {
   const { t, has } = useT();
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
@@ -127,10 +144,20 @@ function Log({ messages, stepName, settle }: { messages: Message[]; stepName: (s
       {messages.map((m) => {
         if (m.code === 'plan') return <PlanCard key={m.id} message={m} settle={settle} />;
         const key = 'msg.' + m.code;
-        const text = has(key) ? t(key, { ...m.detail, step: stepName(m.detail.step ?? null) }) : m.code;
-        const failed = m.code === 'node_failed' || m.code === 'chat_failed';
+        // The name of the thing a line is about, and the reason a run stopped, in the reader's language.
+        const kind = 'kind.' + m.detail.kind;
+        const why = 'refresh.why.' + m.detail.reason;
+        const vars = { ...m.detail, step: stepName(m.detail.step ?? null), name: has(kind) ? t(kind, { title: m.detail.title ?? '' }) : '', why: has(why) ? t(why) : '' };
+        const failedChat = m.code === 'chat_failed' && has('chat.failed.' + m.detail.reason) ? t(('chat.failed.' + m.detail.reason) as Key, vars) : null;
+        const text = failedChat ?? (has(key) ? t(key, vars) : m.code);
+        const failed = m.code === 'node_failed' || m.code === 'chat_failed' || m.code === 'look_failed' || m.code === 'refresh_stopped';
+        // Only the newest failed sentence offers to be sent again.
+        const again = m.code === 'chat_failed' && retry && typeof m.detail.text === 'string' && m.id === messages.at(-1)?.id;
         return (
-          <div key={m.id} className={cx('max-w-[90%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap', m.role === 'user' ? 'ml-auto bg-pri-s text-ink' : failed ? 'bg-err/10 text-err' : 'bg-soft text-dim')}>{text}</div>
+          <div key={m.id} className={cx('max-w-[90%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap', m.role === 'user' ? 'ml-auto bg-pri-s text-ink' : failed ? 'bg-err/10 text-err' : 'bg-soft text-dim')}>
+            {text}
+            {again && <div className="mt-2"><Button size="sm" onClick={() => void retry(m.detail.text)}><RefreshCw size={13} />{t('chat.retry')}</Button></div>}
+          </div>
         );
       })}
       <div ref={end} />
@@ -205,7 +232,7 @@ export function Picture({ version, wide }: { version: Version; wide?: boolean })
   return <img className={cls} src={version.file} alt="" loading="lazy" />;
 }
 
-function ScriptText({ data }: { data: any }) {
+export function ScriptText({ data }: { data: any }) {
   const { t } = useT();
   const name = (id: string, list: any[]) => list?.find((x) => x.id === id)?.name ?? id;
   return (

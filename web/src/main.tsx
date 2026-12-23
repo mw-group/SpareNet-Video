@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './app.css';
 import { ApiError, api, type Config, type Me } from './api';
 import { LANGS, setLang, useT, type Key, type T } from './i18n';
+import { AdminPage } from './pages/admin';
 import { ListPage } from './pages/list';
 import { ProjectPage } from './pages/project';
 import { Link, Router, match, usePath } from './router';
@@ -83,6 +84,7 @@ function App() {
       <header className="flex h-14 shrink-0 items-center gap-4 border-b border-line bg-panel px-4">
         <Link to="/" className="text-base font-semibold">{t('app.name')}</Link>
         <div className="flex-1" />
+        {me.admin && <Link to="/admin" className={'rounded-full px-3 py-1 text-sm ' + (path.startsWith('/admin') ? 'bg-pri-s text-pri' : 'text-dim hover:text-ink')}>{t('app.admin')}</Link>}
         {me.user && me.balance && (
           <div className="text-sm text-dim">
             {t('app.credits')} <span className="font-semibold text-ink">{me.balance.free.toLocaleString()}</span>
@@ -99,6 +101,7 @@ function App() {
       </header>
       <main className="min-h-0 flex-1">
         {!me.user ? <SignIn config={config} done={load} />
+          : me.admin && path.startsWith('/admin') ? <AdminPage />
           : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} />
           : <ListPage config={config} />}
       </main>

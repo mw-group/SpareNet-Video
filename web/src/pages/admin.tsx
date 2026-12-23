@@ -1,0 +1,297 @@
+// The pages for the people who run the service: who uses it, what is being made, what failed, what it
+// cost, and the prices. The server answers these calls only for an address on its admin list.
+
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { api, type ProjectView } from '../api';
+import { useT, type Key, type T } from '../i18n';
+import { errorText } from '../main';
+import { Link, match, usePath } from '../router';
+import { Button, Pill, cx, inputClass, type Tone } from '../ui';
+import { Picture, ScriptText, TONE } from './project';
+
+const TABS = ['overview', 'users', 'work', 'settings', 'spend'] as const;
+const usd = (micro: number) => (micro / 1_000_000).toFixed(micro < 10_000_000 ? 3 : 2);
+/** The name of a kind of node without the place for a title. */
+const bare = (name: string) => name.replace(/^[\s・·]+|[\s・·]+$/g, '');
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '');
+
+/** Loads one admin address, again whenever `again()` is called. */
+function useLoad<R>(path: string): { data: R | null; error: string; again: () => void } {
+  const { t, has } = useT();
+  const [data, setData] = useState<R | null>(null);
+  const [error, setError] = useState('');
+  const again = useCallback(() => { void api<R>('/admin/' + path).then((d) => { setData(d); setError(''); }, (e) => setError(errorText(e, t, has))); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setData(null); again(); }, [again]);
+  return { data, error, again };
+}
+
+function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
+  if (!rows.length) return <p className="py-6 text-sm text-mute">{empty}</p>;
+  return (
+    <div className="overflow-x-auto rounded-xl border border-line">
+      <table className="w-full text-left text-sm">
+        <thead className="bg-soft text-xs text-dim"><tr>{head.map((h, i) => <th key={i} className="px-3 py-2 font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
+        <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-line align-top">{r.map((c, j) => <td key={j} className="px-3 py-2">{c}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="rounded-xl border border-line bg-card p-4">
+      <div className="text-xs text-dim">{label}</div>
+      <div className="mt-1 text-2xl font-semibold">{value}</div>
+      {sub && <div className="mt-1 text-xs text-mute">{sub}</div>}
+    </div>
+  );
+}
+
+const H = ({ children }: { children: ReactNode }) => <h2 className="mt-8 mb-3 text-sm font-semibold text-dim first:mt-0">{children}</h2>;
+
+interface SpendNow { limit: number; spent: number }
+function SpendLine({ spend, t }: { spend: SpendNow | null; t: T }) {
+  if (!spend) return <>{t('admin.noSpend')}</>;
+  return <>{t('admin.limit', { limit: usd(spend.limit), left: usd(Math.max(0, spend.limit - spend.spent)) })}</>;
+}
+
+function Overview() {
+  const { t } = useT();
+  const { data, error } = useLoad<{ users: number; projects: number; day: { made: Record<string, number>; failed: number; projects: number }; open: { queued: number; running: number }; credits: { given: number; used: number; held: number }; spend: SpendNow | null }>('overview');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  return (
+    <>
+      <H>{t('admin.day')}</H>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
+        <Tile label={t('admin.newProjects')} value={data.day.projects} />
+        {(['text', 'image', 'video', 'sound', 'compose'] as const).map((c) => <Tile key={c} label={t(('admin.made.' + c) as Key)} value={data.day.made[c] ?? 0} />)}
+        <Tile label={t('admin.failed')} value={<span className={data.day.failed ? 'text-err' : ''}>{data.day.failed}</span>} />
+        <Tile label={t('admin.queued')} value={data.open.queued} />
+        <Tile label={t('admin.running')} value={data.open.running} />
+      </div>
+      <H>{t('admin.total')}</H>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
+        <Tile label={t('admin.nUsers')} value={data.users} />
+        <Tile label={t('admin.nProjects')} value={data.projects} />
+        <Tile label={t('admin.given')} value={data.credits.given.toLocaleString()} />
+        <Tile label={t('admin.used')} value={data.credits.used.toLocaleString()} sub={`${t('admin.held')} ${data.credits.held.toLocaleString()}`} />
+        <Tile label={t('admin.spent')} value={data.spend ? usd(data.spend.spent) : '0'} sub={<SpendLine spend={data.spend} t={t} />} />
+      </div>
+    </>
+  );
+}
+
+interface UserLine { id: string; email: string; name: string; created_at: string; projects: number; balance: number; held: number }
+function Users() {
+  const { t } = useT();
+  const { data, error } = useLoad<{ users: UserLine[] }>('users');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  return (
+    <Table empty={t('admin.none')} head={[t('admin.email'), t('admin.joined'), t('admin.projects'), t('admin.balance'), t('admin.held'), '']}
+      rows={data.users.map((u) => [u.email, when(u.created_at), u.projects, u.balance.toLocaleString(), u.held.toLocaleString(), <Link key="o" to={'/admin/users/' + encodeURIComponent(u.id)} className="text-pri hover:underline">{t('admin.open')}</Link>])} />
+  );
+}
+
+interface LedgerLine { id: number; kind: string; amount: number; held: number; note: string; created_at: string; node_kind: string | null; node_title: string | null; project: string | null }
+function User({ id }: { id: string }) {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<{ user: UserLine; balance: { balance: number; held: number; free: number }; ledger: LedgerLine[] }>('users/' + encodeURIComponent(id));
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
+  const [problem, setProblem] = useState('');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const apply = async () => {
+    setProblem('');
+    try { await api(`/admin/users/${encodeURIComponent(id)}/credits`, { amount: Number(amount), note }); setAmount(''); setNote(''); again(); } catch (e) { setProblem(errorText(e, t, has)); }
+  };
+  const signed = (n: number) => (n > 0 ? '+' : '') + n.toLocaleString();
+  return (
+    <>
+      <Link to="/admin?tab=users" className="text-xs text-mute hover:text-ink">← {t('admin.users')}</Link>
+      <h1 className="mt-1 text-lg font-semibold">{data.user.email}</h1>
+      <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
+        <Tile label={t('admin.balance')} value={data.balance.balance.toLocaleString()} />
+        <Tile label={t('admin.held')} value={data.balance.held.toLocaleString()} />
+        <Tile label={t('admin.free')} value={data.balance.free.toLocaleString()} />
+      </div>
+      <H>{t('admin.adjust')}</H>
+      <form onSubmit={(e) => { e.preventDefault(); void apply(); }} className="flex flex-wrap items-center gap-2">
+        <input className={cx(inputClass, 'w-56')} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={t('admin.amount')} aria-label={t('admin.amount')} />
+        <input className={cx(inputClass, 'w-72')} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder={t('admin.note')} aria-label={t('admin.note')} />
+        <Button kind="primary" type="submit" disabled={!amount || note.trim().length < 2}>{t('admin.apply')}</Button>
+        {problem && <span className="text-sm text-err">{problem}</span>}
+      </form>
+      <H>{t('admin.ledger')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.what'), t('admin.change'), t('admin.heldChange'), '']}
+        rows={data.ledger.map((l) => [
+          when(l.created_at), has('ledger.' + l.kind) ? t(('ledger.' + l.kind) as Key) : l.kind,
+          l.amount ? <span className={l.amount > 0 ? 'text-ok' : ''}>{signed(l.amount)}</span> : '', l.held ? signed(l.held) : '',
+          <span key="n" className="text-dim">{l.note || (l.node_kind ? `${l.project ?? ''} · ${t(('kind.' + l.node_kind) as Key, { title: l.node_title ?? '' })}` : '')}</span>,
+        ])} />
+    </>
+  );
+}
+
+interface ProjectRow { id: string; title: string; aspect: string; seconds: number; created_at: string; email: string; nodes: number; confirmed: number; working: number; failed: number; credits: number }
+interface JobRow { id: string; status: string; adapter: string; tries: number; held: number; error: string | null; note: string; created_at: string; done_at: string | null; kind: string; title: string; project_id: string; project: string; email: string }
+const JOB_TONE: Record<string, Tone> = { queued: 'warn', running: 'warn', done: 'ok', failed: 'err' };
+
+function Work() {
+  const { t, has } = useT();
+  const [which, setWhich] = useState<'open' | 'failed' | 'all'>('open');
+  const projects = useLoad<{ projects: ProjectRow[] }>('projects');
+  const jobs = useLoad<{ jobs: JobRow[] }>('jobs?status=' + which);
+  const [problem, setProblem] = useState('');
+  // Jobs move by themselves, so the list is asked for again every few seconds.
+  useEffect(() => { const timer = setInterval(jobs.again, 3000); return () => clearInterval(timer); }, [jobs.again]);
+  const cancel = async (id: string) => { setProblem(''); try { await api(`/admin/jobs/${id}/cancel`, {}); } catch (e) { setProblem(errorText(e, t, has)); } jobs.again(); };
+  return (
+    <>
+      <H>{t('admin.jobs')}</H>
+      <div className="mb-3 flex items-center gap-3">
+        <div className="flex rounded-full bg-soft p-0.5">
+          {(['open', 'failed', 'all'] as const).map((w) => <button key={w} type="button" onClick={() => setWhich(w)} className={cx('h-8 rounded-full px-3 text-xs', which === w ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{t(('admin.jobs.' + w) as Key)}</button>)}
+        </div>
+        {problem && <span className="text-sm text-err">{problem}</span>}
+      </div>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.owner'), t('admin.title'), t('admin.what'), t('admin.model'), t('admin.state'), t('admin.tries'), t('admin.credits'), t('admin.error'), '']}
+        rows={(jobs.data?.jobs ?? []).map((j) => [
+          when(j.created_at), j.email, <Link key="p" to={'/admin/projects/' + j.project_id} className="text-pri hover:underline">{j.project}</Link>,
+          t(('kind.' + j.kind) as Key, { title: j.title }), j.adapter,
+          <Pill key="s" tone={JOB_TONE[j.status] ?? 'neutral'}>{has('job.' + j.status) ? t(('job.' + j.status) as Key) : j.status}</Pill>,
+          j.tries, j.held, <span key="e" className="text-err">{j.error ?? ''}</span>,
+          j.status === 'queued' ? <Button key="c" size="sm" onClick={() => void cancel(j.id)}>{t('admin.cancel')}</Button> : '',
+        ])} />
+      <H>{t('admin.projects')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.owner'), t('admin.title'), t('admin.progress'), t('admin.running'), t('admin.failed'), t('admin.credits')]}
+        rows={(projects.data?.projects ?? []).map((p) => [
+          when(p.created_at), p.email, <Link key="p" to={'/admin/projects/' + p.id} className="text-pri hover:underline">{p.title}</Link>,
+          `${p.confirmed} / ${p.nodes}`, p.working || '', p.failed ? <span className="text-err">{p.failed}</span> : '', p.credits.toLocaleString(),
+        ])} />
+      {(projects.error || jobs.error) && <p className="mt-3 text-sm text-err">{projects.error || jobs.error}</p>}
+    </>
+  );
+}
+
+/** One project as its owner sees it: every node with its current version. Nothing can be changed from here. */
+function Project({ id }: { id: string }) {
+  const { t, has } = useT();
+  const { data, error } = useLoad<ProjectView>('projects/' + id);
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const steps = [...new Set(data.nodes.map((n) => n.step))];
+  return (
+    <>
+      <Link to="/admin?tab=work" className="text-xs text-mute hover:text-ink">← {t('admin.work')}</Link>
+      <h1 className="mt-1 text-lg font-semibold">{data.project.title}</h1>
+      <p className="text-xs text-mute">{data.project.style} · {data.project.aspect} · {data.project.seconds}s · {data.project.idea}</p>
+      <p className="mt-2 text-xs text-dim">{t('admin.readOnly')}</p>
+      {steps.map((step) => (
+        <section key={step}>
+          <H>{has('step.' + step) ? t(('step.' + step) as Key) : step}</H>
+          <div className={cx('grid gap-3', step === 'script' || step === 'final' ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]')}>
+            {data.nodes.filter((n) => n.step === step).map((n) => (
+              <div key={n.id} className="flex flex-col gap-2 rounded-xl border border-line bg-card p-3">
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{t(('kind.' + n.kind) as Key, { title: n.title })}</span>
+                  <Pill tone={TONE[n.status]}>{t(('status.' + n.status) as Key)}</Pill>
+                </div>
+                {n.version && (n.kind === 'script' ? <ScriptText data={n.version.data} /> : <Picture version={n.version} wide={n.kind === 'final'} />)}
+                {n.version && <div className="text-xs text-mute">{t('node.version', { n: n.version.n, cost: n.version.cost })} · {n.version.model}</div>}
+                {n.version?.note && <div className="text-xs text-dim">{n.version.note}</div>}
+                {n.error && <p className="text-xs text-err">{n.error}</p>}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </>
+  );
+}
+
+interface Settings {
+  prices: { kind: string; capability: string; perSecond: boolean; own: number; set: number | null }[];
+  models: { capability: string; current: string; choices: string[]; chosen: string | null }[];
+  spend: SpendNow | null;
+}
+function SettingsTab() {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<Settings>('settings');
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [problem, setProblem] = useState('');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const send = async (path: string, body: unknown) => { setProblem(''); try { await api('/admin/' + path, body); } catch (e) { setProblem(errorText(e, t, has)); } again(); };
+  const shown = (p: Settings['prices'][number]) => typed[p.kind] ?? (p.set === null ? '' : String(p.set));
+  return (
+    <>
+      <H>{t('admin.models')}</H>
+      <p className="mb-3 text-xs text-mute">{t('admin.modelsHint')}</p>
+      <Table empty={t('admin.none')} head={[t('admin.kind'), t('admin.model')]}
+        rows={data.models.map((m) => [
+          t(('cap.' + m.capability) as Key),
+          m.choices.length > 1 ? (
+            <div key="c" className="flex flex-wrap gap-2">
+              {m.choices.map((c) => <button key={c} type="button" onClick={() => { if (c !== m.chosen) void send('models', { capability: m.capability, name: c }); }} className={cx('h-8 rounded-full px-3 text-xs', c === m.chosen ? 'bg-pri text-pri-ink' : 'bg-soft text-dim hover:text-ink')}>{c}</button>)}
+            </div>
+          ) : <span key="o">{m.current} <span className="text-xs text-mute">（{t('admin.only')}）</span></span>,
+        ])} />
+      <H>{t('admin.prices')}</H>
+      <p className="mb-3 text-xs text-mute">{t('admin.pricesHint')}</p>
+      {problem && <p className="mb-2 text-sm text-err">{problem}</p>}
+      <Table empty={t('admin.none')} head={[t('admin.kind'), '', t('admin.own'), t('admin.set'), '']}
+        rows={data.prices.map((p) => [
+          bare(t(('kind.' + p.kind) as Key, { title: '' })), <span key="u" className="text-xs text-mute">{t(p.perSecond ? 'admin.perSecond' : 'admin.perPiece')}</span>, p.own,
+          <input key="i" className={cx(inputClass, 'h-8 w-24 py-1')} inputMode="numeric" value={shown(p)} placeholder={String(p.own)} aria-label={t('admin.set')} onChange={(e) => setTyped({ ...typed, [p.kind]: e.target.value.replace(/[^\d]/g, '') })} />,
+          <Button key="s" size="sm" disabled={shown(p) === (p.set === null ? '' : String(p.set))} onClick={() => { const v = shown(p); setTyped(({ [p.kind]: _, ...rest }) => rest); void send('prices', { kind: p.kind, value: v === '' ? null : Number(v) }); }}>{t('admin.save')}</Button>,
+        ])} />
+      <H>{t('admin.spent')}</H>
+      <p className="text-sm">{data.spend ? usd(data.spend.spent) + ' · ' : ''}<SpendLine spend={data.spend} t={t} /></p>
+      <p className="mt-1 text-xs text-mute">{t('admin.limitHint')}</p>
+    </>
+  );
+}
+
+function Spend() {
+  const { t, has } = useT();
+  const { data, error } = useLoad<{ rows: { id: number; at: string; what: string; model: string; micro: number }[]; byModel: { model: string; calls: number; micro: number }[]; spend: SpendNow | null }>('spend');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  return (
+    <>
+      <p className="text-sm">{t('admin.spent')}：<span className="font-semibold">{data.spend ? usd(data.spend.spent) : '0'}</span> · <SpendLine spend={data.spend} t={t} /></p>
+      <p className="mt-1 text-xs text-mute">{t('admin.limitHint')}</p>
+      <H>{t('admin.model')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.model'), t('admin.calls'), t('admin.usd')]} rows={data.byModel.map((m) => [m.model, m.calls, usd(m.micro)])} />
+      <H>{t('admin.spend')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.what'), t('admin.model'), t('admin.usd')]}
+        rows={data.rows.map((r) => [when(r.at), has('spend.' + r.what) ? t(('spend.' + r.what) as Key) : has('kind.' + r.what) ? bare(t(('kind.' + r.what) as Key, { title: '' })) : r.what, r.model, usd(r.micro)])} />
+    </>
+  );
+}
+
+export function AdminPage() {
+  const { t } = useT();
+  const path = usePath();
+  const user = match('/admin/users/:id', path);
+  const project = match('/admin/projects/:id', path);
+  const [tab, setTab] = useState<(typeof TABS)[number]>(() => {
+    const asked = new URLSearchParams(location.search).get('tab');
+    return (TABS as readonly string[]).includes(asked ?? '') ? (asked as (typeof TABS)[number]) : 'overview';
+  });
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-6xl px-6 py-6">
+        {user ? <User id={user.id} /> : project ? <Project id={project.id} /> : (
+          <>
+            <div className="mb-6 flex flex-wrap gap-1 rounded-full bg-soft p-0.5 w-fit">
+              {TABS.map((x) => <button key={x} type="button" onClick={() => { setTab(x); history.replaceState(null, '', '/admin?tab=' + x); }} className={cx('h-9 rounded-full px-4 text-sm', tab === x ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{t(('admin.' + x) as Key)}</button>)}
+            </div>
+            {tab === 'overview' && <Overview />}
+            {tab === 'users' && <Users />}
+            {tab === 'work' && <Work />}
+            {tab === 'settings' && <SettingsTab />}
+            {tab === 'spend' && <Spend />}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

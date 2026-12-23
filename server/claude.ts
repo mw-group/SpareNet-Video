@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import type { Adapter, Ask, Made } from './adapters.ts';
-import type { Plan, PlanInput, Planner } from './engine.ts';
+import type { Plan, PlanInput, Planner, Relook } from './engine.ts';
 import { Declined, background } from './background.ts';
 import type { Spend } from './spend.ts';
 
@@ -116,7 +116,8 @@ Node keys:
 
 How to choose:
 - Pick the fewest nodes that carry out the request, and the earliest one in the chain: a changed character look is "char:<id>:design" only; a changed place is "scene:<id>:main" only; a changed picture of one shot is that shot's "board"; a change of movement, speech or sound within a shot is that shot's "video". Everything made from a node you pick is marked out of date automatically and the person decides what to make again, so do not list those nodes yourself.
-- Use "script" when the story itself changes: shots added, removed, reordered or retimed, lines of dialogue rewritten, a character or place added or removed, or a look changed so much that it should be written down anew.
+- Use "script" when the story itself changes: a shot added, removed, reordered or retimed, lines of dialogue rewritten, what happens in a shot rewritten, a character or place added or removed. The script is then written again with only that change; the person looks at it and confirms it, and only what the change touches is marked out of date: new shots, characters and places appear as new things to make, removed ones disappear, and everything else stays as it is. In the note name shots by their number and their id, say where a new shot goes and how long it is, and say that everything else stays word for word.
+- A request that changes both the story and a look is done in two rounds, because nothing can be drawn while the script is open: return only "script" for the story now, and say in the reply that the look can be changed with a second message once the new script is confirmed. Do not put a change of look into the script action.
 - Never pick "final"; it is made again from the clips by the person.
 - Only use keys from the list you were given. A node that was never made cannot be changed; say so instead.
 - If the message is a question, answer it in the reply and return no actions. If it is unclear which character, place or shot is meant, ask in the reply and return no actions.
@@ -157,6 +158,51 @@ export function claudePlanner(options: ClaudeOptions): Planner {
       if (message.stop_reason !== 'end_turn') throw new Error('no usable answer: ' + message.stop_reason);
       const reply = (message.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
       return JSON.parse(reply) as Plan;
+    } finally {
+      await book(cost);
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Keeping the script's words in step with a picture that was changed by a request in words.
+
+const RELOOK_SYSTEM = `A film script holds a written description of each character and place. A picture model draws them from that description. The picture of one of them has just been changed on request, and the description has to say the same as the picture again.
+
+You are given the description as it is and the change that was made to the picture. Return the description with the change worked in: replace what the change replaces, add what it adds, and keep every other detail and the wording around it. Write in English, as one paragraph, about the same length as before. Return the description only, with no introduction and no quotation marks.`;
+
+export function claudeRelook(options: ClaudeOptions): Relook {
+  const model = options.model ?? 'claude-opus-5-6';
+  const price = PRICES[model];
+  if (!price) throw new Error(`no price is listed for the text model ${model}`);
+  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
+  let client: any = null;
+  return async (input) => {
+    if (!client) {
+      const { default: Anthropic } = await import('@anthropic-ai/sdk');
+      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+    }
+    const user = `The ${input.what}: ${input.name}\n\nDescription as it is:\n${input.look}\n\nChange made to the picture:\n${input.change}`;
+    const maxTokens = 2000;
+    const ceiling = Math.ceil(((RELOOK_SYSTEM.length + user.length) / 2) * price.input + maxTokens * price.output);
+    const book = await options.spend.reserve('look', model, ceiling);
+    let cost = ceiling;
+    try {
+      const message = await client.beta.messages.stream({
+        model,
+        max_tokens: maxTokens,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        thinking: { type: 'adaptive' },
+        output_config: { effort: 'low' },
+        system: RELOOK_SYSTEM,
+        messages: [{ role: 'user', content: user }],
+      }).finalMessage();
+      const u = message.usage as Record<string, number | null | undefined>;
+      const answered = PRICES[message.model] ?? price;
+      cost = ((u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)) * answered.input + (u.output_tokens ?? 0) * answered.output;
+      if (message.stop_reason !== 'end_turn') throw new Error('no usable answer: ' + message.stop_reason);
+      return (message.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('').trim();
     } finally {
       await book(cost);
     }

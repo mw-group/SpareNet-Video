@@ -40,3 +40,11 @@ export async function charge(db: Db, user: string, amount: number, job: string, 
 export async function release(db: Db, user: string, amount: number, job: string, at: string) {
   await line(db, user, 'release', 0, -amount, job, '', at);
 }
+
+/** A correction by the people who run the service, up or down. False when it would take more than the user has free. */
+export async function adjust(db: Db, user: string, amount: number, note: string, at: string): Promise<boolean> {
+  if (!amount) throw new Error('bad amount');
+  if (amount < 0 && (await balanceOf(db, user)).free + amount < 0) return false;
+  await line(db, user, 'adjust', amount, 0, null, note, at);
+  return true;
+}

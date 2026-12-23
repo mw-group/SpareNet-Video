@@ -1,0 +1,146 @@
+// What the people who run the service see and set: who uses it, what was made, what failed, what it
+// cost, and the prices. Every route here is reached only by an address on the admin list (app.ts checks).
+// This file has no Node imports.
+
+import type { Ask, Capability } from './adapters.ts';
+import type { Deps } from './app.ts';
+import { PER_SECOND, Problem, cancelJob, viewAny } from './engine.ts';
+import { adjust, balanceOf } from './ledger.ts';
+import { CAPABILITY } from './steps.ts';
+
+const CAPABILITIES: Capability[] = ['text', 'image', 'video', 'sound', 'compose'];
+
+/** The model's own price for one piece of a kind (one second for the kinds priced by the second). */
+function ownPrice(deps: Deps, kind: string): number {
+  const ask: Ask = { capability: CAPABILITY[kind], task: kind, prompt: '', refs: [], seconds: 1 };
+  return deps.adapters[ask.capability].price(ask);
+}
+
+/** Puts the models chosen in the admin pages in place. Called once at start and after every change. */
+export async function applyModels(deps: Deps): Promise<void> {
+  for (const c of CAPABILITIES) {
+    const named = deps.choices?.[c];
+    if (!named) continue;
+    const set = await deps.db.get<{ value: string }>('select value from video_settings where key = ?', 'model.' + c);
+    const pick = set && named[set.value] ? set.value : Object.keys(named)[0];
+    if (pick) deps.adapters[c] = named[pick];
+  }
+}
+
+export async function admin(deps: Deps, method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): Promise<unknown> {
+  const { db } = deps;
+  const now = deps.now?.() ?? new Date();
+  const get = method === 'GET';
+  const post = method === 'POST';
+  let m: RegExpMatchArray | null;
+
+  if (get && path === 'overview') {
+    const since = new Date(now.getTime() - 86400_000).toISOString();
+    const one = async (sql: string, ...p: string[]) => (await db.get<{ n: number }>(sql, ...p))?.n ?? 0;
+    const made = await db.all<{ kind: string; n: number }>('select n.kind, count(*) n from video_versions v join video_nodes n on n.id = v.node_id where v.created_at >= ? group by n.kind', since);
+    const by: Record<string, number> = {};
+    for (const r of made) by[CAPABILITY[r.kind] ?? 'other'] = (by[CAPABILITY[r.kind] ?? 'other'] ?? 0) + r.n;
+    return {
+      users: await one('select count(*) n from video_users'),
+      projects: await one('select count(*) n from video_projects'),
+      day: { made: by, failed: await one(`select count(*) n from video_jobs where status = 'failed' and done_at >= ?`, since), projects: await one('select count(*) n from video_projects where created_at >= ?', since) },
+      open: { queued: await one(`select count(*) n from video_jobs where status = 'queued'`), running: await one(`select count(*) n from video_jobs where status = 'running'`) },
+      credits: {
+        given: await one(`select coalesce(sum(amount), 0) n from video_ledger where amount > 0`),
+        used: await one(`select coalesce(-sum(amount), 0) n from video_ledger where kind = 'charge'`),
+        held: await one('select coalesce(sum(held), 0) n from video_ledger'),
+      },
+      spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
+    };
+  }
+
+  if (get && path === 'users') {
+    return { users: await db.all(`select u.id, u.email, u.name, u.created_at,
+        (select count(*) from video_projects p where p.user_id = u.id) projects,
+        (select coalesce(sum(amount), 0) from video_ledger l where l.user_id = u.id) balance,
+        (select coalesce(sum(held), 0) from video_ledger l where l.user_id = u.id) held
+      from video_users u order by u.created_at desc limit 500`) };
+  }
+  if ((m = path.match(/^users\/([\w.:@-]{1,80})(\/credits)?$/))) {
+    const user = await db.get<{ id: string; email: string; name: string; created_at: string }>('select id, email, name, created_at from video_users where id = ?', m[1]);
+    if (!user) throw new Problem('not_found', 404);
+    if (post && m[2]) {
+      const amount = Number(body.amount);
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
+      if (!Number.isInteger(amount) || !amount || Math.abs(amount) > 1_000_000) throw new Problem('bad_amount');
+      if (note.length < 2) throw new Problem('bad_note');
+      if (!(await adjust(db, user.id, amount, note, now.toISOString()))) throw new Problem('more_than_free', 409);
+      return { balance: await balanceOf(db, user.id) };
+    }
+    if (get && !m[2]) {
+      return {
+        user, balance: await balanceOf(db, user.id),
+        // A line of the ledger that belongs to a job also says what the job made.
+        ledger: await db.all(`select l.id, l.kind, l.amount, l.held, l.note, l.created_at, n.kind node_kind, n.title node_title, p.title project
+          from video_ledger l left join video_jobs j on j.id = l.job_id left join video_nodes n on n.id = j.node_id left join video_projects p on p.id = n.project_id
+          where l.user_id = ? order by l.id desc limit 300`, user.id),
+      };
+    }
+  }
+
+  if (get && path === 'projects') {
+    return { projects: await db.all(`select p.id, p.title, p.aspect, p.seconds, p.created_at, u.email,
+        (select count(*) from video_nodes n where n.project_id = p.id) nodes,
+        (select count(*) from video_nodes n where n.project_id = p.id and n.status = 'confirmed') confirmed,
+        (select count(*) from video_nodes n where n.project_id = p.id and n.status in ('queued', 'running')) working,
+        (select count(*) from video_nodes n where n.project_id = p.id and n.status = 'failed') failed,
+        (select coalesce(sum(v.cost), 0) from video_versions v join video_nodes n on n.id = v.node_id where n.project_id = p.id) credits
+      from video_projects p join video_users u on u.id = p.user_id order by p.created_at desc limit 500`) };
+  }
+  if (get && (m = path.match(/^projects\/([0-9a-f-]{36})$/))) return viewAny(deps, m[1]);
+
+  if (get && path === 'jobs') {
+    const which = query.get('status') ?? 'open';
+    const where = which === 'open' ? `j.status in ('queued', 'running')` : which === 'failed' ? `j.status = 'failed'` : '1 = 1';
+    return { jobs: await db.all(`select j.id, j.status, j.adapter, j.tries, j.held, j.error, j.note, j.created_at, j.done_at, n.kind, n.title, p.id project_id, p.title project, u.email
+      from video_jobs j join video_nodes n on n.id = j.node_id join video_projects p on p.id = n.project_id join video_users u on u.id = j.user_id
+      where ${where} order by j.created_at desc limit 300`) };
+  }
+  if (post && (m = path.match(/^jobs\/([0-9a-f-]{36})\/cancel$/))) { await cancelJob(deps, m[1]); return { ok: true }; }
+
+  if (get && path === 'settings') {
+    const rows = await db.all<{ key: string; value: string }>('select key, value from video_settings');
+    const set = new Map(rows.map((r) => [r.key, r.value]));
+    return {
+      prices: Object.keys(CAPABILITY).map((kind) => ({ kind, capability: CAPABILITY[kind], perSecond: PER_SECOND.includes(kind), own: ownPrice(deps, kind), set: set.has('price.' + kind) ? Number(set.get('price.' + kind)) : null })),
+      models: CAPABILITIES.map((c) => ({ capability: c, current: deps.adapters[c].name, choices: Object.keys(deps.choices?.[c] ?? {}), chosen: Object.entries(deps.choices?.[c] ?? {}).find(([, a]) => a === deps.adapters[c])?.[0] ?? null })),
+      spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
+    };
+  }
+  if (post && path === 'prices') {
+    const kind = String(body.kind ?? '');
+    if (!(kind in CAPABILITY)) throw new Problem('bad_kind');
+    if (body.value === null || body.value === '') {
+      await db.run('delete from video_settings where key = ?', 'price.' + kind);
+    } else {
+      const value = Number(body.value);
+      if (!Number.isInteger(value) || value < 0 || value > 100000) throw new Problem('bad_amount');
+      await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'price.' + kind, String(value));
+    }
+    return { ok: true };
+  }
+  if (post && path === 'models') {
+    const c = String(body.capability ?? '') as Capability;
+    const name = String(body.name ?? '');
+    if (!deps.choices?.[c]?.[name]) throw new Problem('bad_model');
+    // Work that is with the old model right now is asked about at the new one, is not known there, and is handed out again.
+    await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'model.' + c, name);
+    await applyModels(deps);
+    return { ok: true };
+  }
+
+  if (get && path === 'spend') {
+    return {
+      rows: await db.all('select id, at, what, model, micro from video_spend order by id desc limit 500'),
+      byModel: await db.all('select model, count(*) calls, sum(micro) micro from video_spend group by model order by micro desc'),
+      spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
+    };
+  }
+
+  throw new Problem('not_found', 404);
+}

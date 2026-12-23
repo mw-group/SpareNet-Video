@@ -20,6 +20,8 @@ export interface Env {
   files: Files;
   /** Turns a sentence of the user into a list of nodes to make again. Without it the project page has no chat box. */
   planner?: Planner;
+  /** Rewrites the written look of a character or place after its picture was changed by a request in words. */
+  relook?: Relook;
   now?: () => Date;
   /** How often one job may be handed to a model before it counts as failed. */
   maxTries?: number;
@@ -36,6 +38,7 @@ export interface PlanInput {
 /** What the planner proposes. `note` is the change in words the picture or text model will be given. */
 export interface Plan { reply: string; actions: { key: string; note: string }[] }
 export type Planner = (input: PlanInput) => Promise<Plan>;
+export type Relook = (input: { what: 'character' | 'place'; name: string; look: string; change: string }) => Promise<string>;
 
 /** Something the caller did wrong or cannot do now. `code` is what the website turns into words. */
 export class Problem extends Error {
@@ -105,7 +108,10 @@ async function markStale(env: Env, node: string, seen = new Set<string>()) {
   for (const d of await usersOf(env, node)) {
     if (seen.has(d.id)) continue;
     seen.add(d.id);
-    if (d.status === 'review' || d.status === 'confirmed') await env.db.run(`update video_nodes set status = 'stale' where id = ?`, d.id);
+    if (d.status === 'review' || d.status === 'confirmed') {
+      await env.db.run('insert or ignore into video_was (node_id, status) values (?, ?)', d.id, d.status);
+      await env.db.run(`update video_nodes set status = 'stale' where id = ?`, d.id);
+    }
     await markStale(env, d.id, seen);
   }
 }
@@ -116,7 +122,7 @@ async function scriptOf(env: Env, project: string): Promise<Script | null> {
 }
 
 /** The request for a node as it would go out now, and which version of each needed node it uses. */
-async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: string): Promise<{ ask: Ask; uses: Record<string, string>; ready: boolean; cost: number }> {
+async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: string): Promise<{ ask: Ask; uses: Record<string, string>; ready: boolean; cost: number; print: string }> {
   const needs = await needsOf(env, node.id);
   const up: Upstream = new Map();
   const uses: Record<string, string> = {};
@@ -127,6 +133,8 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
   }
   const adapter = env.adapters[CAPABILITY[node.kind]];
   const ask = buildAsk(node.key, node.kind, project, node.kind === 'script' ? null : await scriptOf(env, project.id), up, adapter.limits, note);
+  // What the node is made from, in words. Two requests with the same print and the same reference versions give the same thing.
+  const print = JSON.stringify([ask.prompt, ask.input ?? null]);
   // A picture made again with a change starts from the picture as it is, so that only the change differs.
   if (note && ask.capability === 'image' && node.version_id && ask.refs.length < adapter.limits.refs) {
     const now = await env.db.get<{ file: string | null }>('select file from video_versions where id = ?', node.version_id);
@@ -137,16 +145,30 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
   }
   // A script made again with a change keeps what was not asked to change: the model gets the script as it is now.
   if (node.kind === 'script' && note) (ask.input as { previous?: Script | null }).previous = await scriptOf(env, project.id);
-  return { ask, uses, ready: needs.every((n) => n.status === 'confirmed'), cost: adapter.price(ask) };
+  return { ask, uses, ready: needs.every((n) => n.status === 'confirmed'), cost: await priceOf(env, node.kind, ask), print };
+}
+
+/** Kinds whose price is set per second of what is made; every other kind is priced per piece. */
+export const PER_SECOND = ['shot'];
+
+/** Credits for one request: what the people who run the service set for this kind of node, else the model's own price. */
+export async function priceOf(env: Env, kind: string, ask: Ask): Promise<number> {
+  const set = await env.db.get<{ value: string }>('select value from video_settings where key = ?', 'price.' + kind);
+  const unit = set ? Number(set.value) : NaN;
+  if (!Number.isInteger(unit) || unit < 0) return env.adapters[ask.capability].price(ask);
+  return PER_SECOND.includes(kind) ? unit * (ask.seconds ?? 1) : unit;
 }
 
 const RUNNABLE: Status[] = ['ready', 'review', 'confirmed', 'failed', 'stale'];
+/** Under this name a version keeps, next to the versions it used, the print of the request it was made from. */
+const PRINT = '_ask';
 
 /** Make a node, or make it again. `note` is what the user wants different this time. */
 export async function runNode(env: Env, user: string, nodeId: string, note = '', quiet = false): Promise<{ cost: number }> {
   const { node, project } = await nodeOf(env, user, nodeId);
   if (!RUNNABLE.includes(node.status)) throw new Problem(node.status === 'waiting' ? 'not_ready' : 'busy', 409);
-  const { ask, uses, ready, cost } = await prepare(env, node, project, note.slice(0, 500));
+  const { ask, uses, ready, cost, print } = await prepare(env, node, project, note.slice(0, 500));
+  uses[PRINT] = print;
   if (!ready) throw new Problem('not_ready', 409);
   const job = id();
   if (!(await hold(env.db, user, cost, job, at(env)))) throw new Problem('no_credit', 402);
@@ -192,6 +214,8 @@ async function reconcile(env: Env, project: string, script: Script) {
     await env.db.run('delete from video_jobs where node_id = ?', n.id);
     await env.db.run('delete from video_versions where node_id = ?', n.id);
     await env.db.run('delete from video_layout where node_id = ?', n.id);
+    await env.db.run('delete from video_auto where node_id = ?', n.id);
+    await env.db.run('delete from video_was where node_id = ?', n.id);
     await env.db.run('delete from video_nodes where id = ?', n.id);
     have.delete(key);
   }
@@ -214,9 +238,88 @@ async function reconcile(env: Env, project: string, script: Script) {
 
 async function confirm(env: Env, node: NodeRow) {
   await env.db.run(`update video_nodes set status = 'confirmed', error = null where id = ?`, node.id);
+  await env.db.run('delete from video_was where node_id = ?', node.id);
   if (node.kind === 'script') {
     const script = await scriptOf(env, node.project_id);
     if (script) await reconcile(env, node.project_id, script);
+    await restore(env, node.project_id);
+  }
+  if (node.kind === 'character_design' || node.kind === 'scene_main') await absorb(env, node);
+}
+
+/**
+ * After a new script is confirmed: whatever went out of date but would be made from exactly the same words
+ * and the same reference pictures as before is put back to what it was. A script that only adds a shot
+ * leaves the characters, the places and the other shots alone.
+ */
+async function restore(env: Env, projectId: string) {
+  const project = await env.db.get<ProjectRow>('select * from video_projects where id = ?', projectId);
+  if (!project) return;
+  // In the order things are made, so that a node is looked at after everything it needs.
+  for (const row of await nodesOf(env, projectId)) {
+    if (row.status !== 'stale' || !row.version_id) continue;
+    const was = await env.db.get<{ status: Status }>('select status from video_was where node_id = ?', row.id);
+    const v = await env.db.get<VersionRow>('select * from video_versions where id = ?', row.version_id);
+    if (!was || !v) continue;
+    const uses = JSON.parse(v.uses) as Record<string, string>;
+    const made = uses[PRINT] ?? (await oldPrint(env, v));
+    if (!made) continue;
+    const needs = await needsOf(env, row.id);
+    if (!needs.every((n) => n.status === 'confirmed' && (n.kind === 'script' || uses[n.id] === n.version_id))) continue;
+    let print: string;
+    try { print = (await prepare(env, row, project, written(v) ? '' : v.note)).print; } catch { continue; }
+    if (print !== made) continue;
+    await env.db.run('update video_nodes set status = ? where id = ?', was.status, row.id);
+    await env.db.run('delete from video_was where node_id = ?', row.id);
+  }
+}
+
+/** For a version from before prints were kept: the print of the request of the job that made it, when that can still be told. */
+async function oldPrint(env: Env, v: VersionRow): Promise<string | null> {
+  // A version made with a change carries more in its request than the print holds, so it is left alone.
+  if (v.note) return null;
+  const job = await env.db.get<{ request: string }>(`select request from video_jobs where node_id = ? and status = 'done' and done_at >= ? order by done_at limit 1`, v.node_id, v.created_at);
+  if (!job) return null;
+  const ask = JSON.parse(job.request) as Ask;
+  return JSON.stringify([ask.prompt, ask.input ?? null]);
+}
+
+/** True when the change a version was made with has been written into the script since. */
+function written(v: VersionRow): boolean {
+  try { return !!(JSON.parse(v.data) as { written?: boolean } | null)?.written; } catch { return false; }
+}
+
+/**
+ * A character or place whose picture was changed by a request in words ("a red scarf") is confirmed: the
+ * script's description of it is brought in step, so that the words and the picture say the same. Nothing
+ * goes out of date by this: later pictures follow the settled picture, not the words.
+ */
+async function absorb(env: Env, node: NodeRow) {
+  if (!env.relook || !node.version_id) return;
+  const v = await env.db.get<VersionRow>('select * from video_versions where id = ?', node.version_id);
+  if (!v || !v.note || written(v)) return;
+  const holder = await env.db.get<{ id: string; data: string }>('select v.id, v.data from video_nodes n join video_versions v on v.id = n.version_id where n.project_id = ? and n.key = ?', node.project_id, SCRIPT_KEY);
+  const project = await env.db.get<ProjectRow>('select * from video_projects where id = ?', node.project_id);
+  if (!holder || !project) return;
+  const script = JSON.parse(holder.data) as Script;
+  const [, which] = node.key.split(':');
+  const entry = (node.kind === 'character_design' ? script.characters : script.scenes).find((x) => x.id === which);
+  if (!entry) return;
+  try {
+    const look = (await env.relook({ what: node.kind === 'character_design' ? 'character' : 'place', name: entry.name, look: entry.look, change: v.note })).trim();
+    if (look.length < 3 || look.length > 3000) throw new Error('no usable description came back');
+    entry.look = look;
+    await env.db.run('update video_versions set data = ? where id = ?', JSON.stringify(script), holder.id);
+    // From here on this version counts as made from the new words alone.
+    const uses = JSON.parse(v.uses) as Record<string, string>;
+    let data: Record<string, unknown> = {};
+    try { const d = JSON.parse(v.data); if (d && typeof d === 'object') data = d; } catch { /* keep the empty one */ }
+    await env.db.run('update video_versions set data = ? where id = ?', JSON.stringify({ ...data, written: true }), v.id);
+    uses[PRINT] = (await prepare(env, node, project, '')).print;
+    await env.db.run('update video_versions set uses = ? where id = ?', JSON.stringify(uses), v.id);
+    await say(env, node.project_id, 'system', 'look_updated', { kind: node.kind, title: node.title });
+  } catch (e) {
+    await say(env, node.project_id, 'system', 'look_failed', { kind: node.kind, title: node.title, error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
   }
 }
 
@@ -245,6 +348,7 @@ export async function useVersion(env: Env, user: string, nodeId: string, version
   if (!v) throw new Problem('not_found', 404);
   if (v.id === node.version_id) return;
   await env.db.run(`update video_nodes set version_id = ?, status = 'review', error = null where id = ?`, v.id, node.id);
+  await env.db.run('delete from video_was where node_id = ?', node.id);
   await markStale(env, node.id);
   await settle(env, node.project_id);
 }
@@ -269,6 +373,7 @@ async function addVersion(env: Env, node: NodeRow, made: Made, uses: Record<stri
   await env.db.run('insert into video_versions (id, node_id, n, data, file, mime, uses, model, cost, note, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     version, node.id, (last?.n ?? 0) + 1, JSON.stringify(made.data ?? {}), file, made.file?.mime ?? null, JSON.stringify(uses), model, cost, note, at(env));
   await env.db.run('update video_nodes set version_id = ? where id = ?', version, node.id);
+  await env.db.run('delete from video_was where node_id = ?', node.id);
   return version;
 }
 
@@ -282,6 +387,63 @@ async function finish(env: Env, job: JobRow, node: NodeRow, made: Made) {
   const fresh = needs.every((n) => n.status === 'confirmed' && uses[n.id] === n.version_id);
   await env.db.run(`update video_nodes set status = ?, error = null where id = ?`, fresh ? 'review' : 'stale', node.id);
   await markStale(env, node.id);
+  // Part of "bring everything up to date": the user asked for the whole chain, so it is not held for a look.
+  if (fresh && (await env.db.run('delete from video_auto where node_id = ?', node.id))) {
+    await confirm(env, { ...node, status: 'review' });
+    const left = await autoLeft(env, node.project_id);
+    if (!left) await say(env, node.project_id, 'system', 'refresh_done');
+  }
+}
+
+const autoLeft = async (env: Env, project: string) =>
+  (await env.db.get<{ n: number }>('select count(*) n from video_auto a join video_nodes n on n.id = a.node_id where n.project_id = ?', project))?.n ?? 0;
+
+async function stopRefresh(env: Env, project: string, reason: string) {
+  if (!(await env.db.run('delete from video_auto where node_id in (select id from video_nodes where project_id = ?)', project))) return;
+  await say(env, project, 'system', 'refresh_stopped', { reason });
+}
+
+/**
+ * Bring everything that is out of date up to date in one go. Nothing is skipped ahead: a node is made
+ * again only once what it needs is confirmed, so a changed picture the user has not confirmed yet holds
+ * back whatever is built on it.
+ */
+export async function refresh(env: Env, user: string, projectId: string, stop = false): Promise<{ count: number; cost: number }> {
+  const project = await projectOf(env, user, projectId);
+  if (stop) { await stopRefresh(env, projectId, 'user'); return { count: 0, cost: 0 }; }
+  const stale = (await nodesOf(env, projectId)).filter((n) => n.status === 'stale' && n.version_id);
+  if (!stale.length) throw new Problem('nothing_stale', 409);
+  let cost = 0;
+  for (const n of stale) {
+    try { cost += (await prepare(env, n, project, '')).cost; } catch { /* priced when it starts */ }
+    await env.db.run('insert or ignore into video_auto (node_id) values (?)', n.id);
+  }
+  await say(env, projectId, 'user', 'refresh_started', { count: stale.length, cost });
+  await advance(env);
+  return { count: stale.length, cost };
+}
+
+/** Starts every node of a running "bring up to date" that can start now. Returns how many were started. */
+async function advance(env: Env): Promise<number> {
+  const rows = await env.db.all<NodeRow & { owner: string }>(
+    `select n.*, p.user_id owner from video_auto a join video_nodes n on n.id = a.node_id join video_projects p on p.id = n.project_id order by n.sort, n.key`);
+  const stopped = new Set<string>();
+  let started = 0;
+  for (const n of rows) {
+    if (stopped.has(n.project_id)) continue;
+    // Kept as it is, or made again by hand in the meantime: nothing left to do for it.
+    if (n.status === 'confirmed' || n.status === 'review') { await env.db.run('delete from video_auto where node_id = ?', n.id); continue; }
+    if (n.status !== 'stale') continue;
+    if (!(await needsOf(env, n.id)).every((d) => d.status === 'confirmed')) continue;
+    try {
+      await runNode(env, n.owner, n.id, '', true);
+      started += 1;
+    } catch (e) {
+      if (!(e instanceof Problem)) throw e;
+      if (e.code === 'no_credit') { stopped.add(n.project_id); await stopRefresh(env, n.project_id, 'no_credit'); }
+    }
+  }
+  return started;
 }
 
 async function fail(env: Env, job: JobRow, node: NodeRow, error: string) {
@@ -289,7 +451,8 @@ async function fail(env: Env, job: JobRow, node: NodeRow, error: string) {
   await env.db.run(`update video_jobs set status = 'failed', error = ?, done_at = ? where id = ?`, error, at(env), job.id);
   // An earlier version, when there is one, stays in place and can still be confirmed.
   await env.db.run('update video_nodes set status = ?, error = ? where id = ?', node.version_id ? 'review' : 'failed', error, node.id);
-  await say(env, node.project_id, 'system', 'node_failed', { node: node.key, error });
+  await say(env, node.project_id, 'system', 'node_failed', { node: node.key, kind: node.kind, title: node.title, error });
+  await stopRefresh(env, node.project_id, 'failed');
 }
 
 /**
@@ -359,7 +522,7 @@ export async function tick(env: Env): Promise<number> {
     const busy = await env.db.get<{ n: number }>(`select count(*) n from video_nodes where project_id = ? and step = ? and status in ('queued', 'running')`, project, step);
     if (!busy?.n) await say(env, project, 'system', 'step_idle', { step });
   }
-  return open;
+  return open + (await advance(env));
 }
 
 /**
@@ -382,7 +545,9 @@ export async function chat(env: Env, user: string, projectId: string, text: stri
       nodes: nodes.map((n) => ({ key: n.key, kind: n.kind, title: n.title, status: n.status, made: !!n.version_id })),
     });
   } catch (e) {
-    await say(env, projectId, 'system', 'chat_failed', { error: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    const error = (e instanceof Error ? e.message : String(e)).slice(0, 200);
+    // The text goes along so that the page can offer to send the same sentence again.
+    await say(env, projectId, 'system', 'chat_failed', { text: said, error, reason: error === 'spend_limit' ? 'limit' : /JSON|usable answer/i.test(error) ? 'answer' : 'service' });
     return;
   }
   // Only nodes of this project, each once, and never more than a handful at a time.
@@ -422,6 +587,28 @@ export async function settlePlan(env: Env, user: string, projectId: string, mess
   detail.state = apply ? 'applied' : 'dismissed';
   await env.db.run('update video_messages set detail = ? where id = ?', JSON.stringify(detail), row.id);
   return { started, skipped };
+}
+
+/** Takes a job that is still waiting for its turn out of the queue. One that is with a model already cannot be called back. */
+export async function cancelJob(env: Env, jobId: string): Promise<void> {
+  const job = await env.db.get<JobRow>('select * from video_jobs where id = ?', jobId);
+  if (!job) throw new Problem('not_found', 404);
+  if (job.status !== 'queued') throw new Problem('not_queued', 409);
+  const node = await env.db.get<NodeRow>('select * from video_nodes where id = ?', job.node_id);
+  await release(env.db, job.user_id, job.held, job.id, at(env));
+  await env.db.run(`update video_jobs set status = 'failed', error = 'cancelled', done_at = ? where id = ?`, at(env), job.id);
+  if (!node) return;
+  await env.db.run('update video_nodes set status = ?, error = null where id = ?', node.version_id ? 'review' : 'ready', node.id);
+  await say(env, node.project_id, 'system', 'job_cancelled', { kind: node.kind, title: node.title });
+  await stopRefresh(env, node.project_id, 'cancelled');
+  await settle(env, node.project_id);
+}
+
+/** A project as its owner sees it, for the people who run the service. */
+export async function viewAny(env: Env, projectId: string) {
+  const p = await env.db.get<{ user_id: string }>('select user_id from video_projects where id = ?', projectId);
+  if (!p) throw new Problem('not_found', 404);
+  return view(env, p.user_id, projectId);
 }
 
 /** Remembers where the user put nodes on the canvas. An empty list puts the whole project back to the automatic layout. */
@@ -490,7 +677,9 @@ export async function view(env: Env, user: string, projectId: string) {
   const messages = (await env.db.all<{ id: number; role: string; code: string; detail: string; created_at: string }>('select * from video_messages where project_id = ? order by id', projectId))
     .map((m) => ({ id: m.id, role: m.role, code: m.code, detail: JSON.parse(m.detail), created_at: m.created_at }));
   const balance: Balance = await balanceOf(env.db, user);
-  return { project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance };
+  const stale = out.filter((n) => n.status === 'stale' && n.version);
+  const refresh = { count: stale.length, cost: stale.reduce((s, n) => s + (n.price ?? 0), 0), running: await autoLeft(env, projectId) };
+  return { refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {

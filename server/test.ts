@@ -190,8 +190,211 @@ test('a new script keeps what still fits and drops what is gone', async () => {
   const keys = v.nodes.map((n: any) => n.key);
   assert.ok(!keys.some((k: string) => k.startsWith('char:c2')));
   assert.equal(keys.filter((k: string) => k.endsWith(':board')).length, 2);
-  assert.equal(v.nodes.find((n: any) => n.key === 'char:c1:design').status, 'stale', 'made from the old script');
-  assert.equal(v.nodes.find((n: any) => n.key === 'char:c1:design').version.n, 1, 'and kept');
+  const status = (key: string) => v.nodes.find((n: any) => n.key === key).status;
+  // Nothing about the hero or the places changed in the new script, so their pictures stay settled.
+  assert.equal(status('char:c1:design'), 'confirmed');
+  assert.equal(status('char:c1:turn'), 'confirmed');
+  assert.equal(status('scene:s1:main'), 'confirmed');
+  assert.equal(v.nodes.find((n: any) => n.key === 'char:c1:design').version.n, 1);
+
+  // The same holds for pictures from before the service kept the words they were made from.
+  for (const r of await s.db.all<{ id: string; uses: string }>('select id, uses from video_versions')) {
+    const { _ask, ...rest } = JSON.parse(r.uses);
+    await s.db.run('update video_versions set uses = ? where id = ?', JSON.stringify(rest), r.id);
+  }
+  await s.call('POST', `/api/nodes/${script.id}/script`, { script: { ...next, title: 'renamed' } });
+  await s.call('POST', `/api/nodes/${script.id}/confirm`, {});
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.equal(status('char:c1:turn'), 'confirmed');
+  assert.equal(status('scene:s1:views'), 'confirmed');
+
+  // A new look for the hero puts the hero's pictures out of date, and only those.
+  const third = structuredClone(next);
+  third.characters[0].look = 'now with a hat';
+  await s.call('POST', `/api/nodes/${script.id}/script`, { script: third });
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.equal(status('scene:s1:main'), 'stale', 'until the new script is confirmed nothing is settled');
+  await s.call('POST', `/api/nodes/${script.id}/confirm`, {});
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.equal(status('char:c1:design'), 'stale');
+  assert.equal(status('char:c1:turn'), 'stale');
+  assert.equal(status('scene:s1:main'), 'confirmed');
+  assert.equal(status('scene:s1:views'), 'confirmed');
+});
+
+test('everything out of date is brought up to date in one go, in order, once the changed picture is confirmed', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 5000);
+  const id = await drive(s, 'storyboard');
+  const look = async () => (await s.call('GET', '/api/projects/' + id)).data;
+  let v = await look();
+  const design = v.nodes.find((n: any) => n.key === 'char:c1:design');
+  assert.equal((await s.call('POST', `/api/projects/${id}/refresh`, {})).data.error, 'nothing_stale');
+  await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'red scarf' });
+  await s.work();
+  v = await look();
+  const stale = v.nodes.filter((n: any) => n.status === 'stale');
+  assert.ok(stale.length >= 4, 'three views, faces and the frames');
+  assert.deepEqual([v.refresh.count, v.refresh.cost, v.refresh.running], [stale.length, stale.reduce((n: number, x: any) => n + x.price, 0), 0]);
+  const before = v.balance.balance;
+
+  assert.equal((await s.call('POST', `/api/projects/${id}/refresh`, {})).data.count, stale.length);
+  await s.work();
+  v = await look();
+  assert.equal(v.nodes.filter((n: any) => n.status === 'stale').length, stale.length, 'held back: the new design is not confirmed yet');
+  assert.equal(v.refresh.running, stale.length);
+
+  await s.call('POST', `/api/nodes/${design.id}/confirm`, {});
+  await s.work();
+  v = await look();
+  assert.deepEqual(v.nodes.filter((n: any) => n.step !== 'videos' && n.step !== 'final' && n.step !== 'sound').map((n: any) => n.status).filter((x: string) => x !== 'confirmed'), []);
+  assert.equal(v.refresh.running, 0);
+  assert.equal(before - v.balance.balance, stale.reduce((n: number, x: any) => n + x.price, 0));
+  assert.equal(v.messages.filter((m: any) => m.code === 'refresh_done').length, 1);
+  for (const n of stale) assert.equal(v.nodes.find((x: any) => x.id === n.id).version.n, 2);
+
+  // Without the credits for it the run stops and says so.
+  const poor = setup();
+  await poor.signIn('p@dev.local', 5000);
+  const pid = await drive(poor, 'characters');
+  let pv = (await poor.call('GET', '/api/projects/' + pid)).data;
+  const d = pv.nodes.find((n: any) => n.key === 'char:c1:design');
+  await poor.call('POST', `/api/nodes/${d.id}/run`, { note: 'x' });
+  await poor.work();
+  await poor.call('POST', `/api/nodes/${d.id}/confirm`, {});
+  pv = (await poor.call('GET', '/api/projects/' + pid)).data;
+  await poor.db.run(`insert into video_ledger (user_id, kind, amount, held, note, created_at) select id, 'adjust', ?, 0, 'test', '2026' from video_users`, 4 - pv.balance.free);
+  await poor.call('POST', `/api/projects/${pid}/refresh`, {});
+  await poor.work();
+  pv = (await poor.call('GET', '/api/projects/' + pid)).data;
+  assert.equal(pv.refresh.running, 0);
+  assert.deepEqual(pv.messages.filter((m: any) => m.code === 'refresh_stopped').map((m: any) => m.detail.reason), ['no_credit']);
+  assert.equal(pv.nodes.filter((n: any) => n.status === 'stale').length, 1, 'one was paid for, the other waits');
+});
+
+test('a look changed in words is written into the script when the picture is confirmed', async () => {
+  const asked: any[] = [];
+  const s = setup({}, { relook: async (input) => { asked.push(input); return input.look + ', wearing ' + input.change; } });
+  await s.signIn('a@dev.local', 5000);
+  const id = await drive(s, 'storyboard');
+  const look = async () => (await s.call('GET', '/api/projects/' + id)).data;
+  let v = await look();
+  const design = v.nodes.find((n: any) => n.key === 'char:c1:design');
+  const scriptNode = v.nodes.find((n: any) => n.kind === 'script');
+  assert.equal(asked.length, 0, 'a picture made without a change needs no rewriting');
+  await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'a red scarf' });
+  await s.work();
+  await s.call('POST', `/api/nodes/${design.id}/confirm`, {});
+  v = await look();
+  assert.deepEqual(asked, [{ what: 'character', name: 'Hero', look: 'placeholder lead character', change: 'a red scarf' }]);
+  const script = v.nodes.find((n: any) => n.kind === 'script');
+  assert.equal(script.version.data.characters[0].look, 'placeholder lead character, wearing a red scarf');
+  assert.equal(script.status, 'confirmed');
+  assert.equal(script.version.n, scriptNode.version.n, 'no new version of the script');
+  assert.ok(v.messages.some((m: any) => m.code === 'look_updated'));
+  // Confirming again does not ask again.
+  await s.call('POST', `/api/projects/${id}/refresh`, {});
+  await s.work();
+  assert.equal(asked.length, 1);
+
+  // A later script that keeps the new words leaves the changed picture settled.
+  const next = structuredClone(script.version.data) as Script;
+  next.shots = next.shots.slice(0, 3);
+  await s.call('POST', `/api/nodes/${script.id}/script`, { script: next });
+  await s.call('POST', `/api/nodes/${script.id}/confirm`, {});
+  v = await look();
+  assert.equal(v.nodes.find((n: any) => n.key === 'char:c1:design').status, 'confirmed');
+  assert.equal(v.nodes.find((n: any) => n.key === 'shot:k1:board').status, 'confirmed');
+  assert.equal(asked.length, 1);
+
+  // When the rewriting fails the picture is confirmed all the same and the side column says so.
+  const bad = setup({}, { relook: async () => { throw new Error('down'); } });
+  await bad.signIn('b@dev.local', 5000);
+  const bid = await drive(bad, 'characters');
+  const b = (await bad.call('GET', '/api/projects/' + bid)).data.nodes.find((n: any) => n.key === 'char:c1:design');
+  await bad.call('POST', `/api/nodes/${b.id}/run`, { note: 'taller' });
+  await bad.work();
+  assert.equal((await bad.call('POST', `/api/nodes/${b.id}/confirm`, {})).status, 200);
+  const bv = (await bad.call('GET', '/api/projects/' + bid)).data;
+  assert.equal(bv.nodes.find((n: any) => n.id === b.id).status, 'confirmed');
+  assert.equal(bv.messages.at(-1).code, 'look_failed');
+});
+
+test('a sentence that could not be worked out says why and keeps the sentence', async () => {
+  let fail = 'spend_limit';
+  const s = setup({}, { planner: async () => { throw new Error(fail); } });
+  await s.signIn('a@dev.local', 100);
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat', seconds: 10 })).data.id;
+  await s.call('POST', `/api/projects/${id}/chat`, { text: 'make it blue' });
+  fail = 'connection refused';
+  await s.call('POST', `/api/projects/${id}/chat`, { text: 'make it green' });
+  const failed = (await s.call('GET', '/api/projects/' + id)).data.messages.filter((m: any) => m.code === 'chat_failed');
+  assert.deepEqual(failed.map((m: any) => [m.detail.text, m.detail.reason]), [['make it blue', 'limit'], ['make it green', 'service']]);
+});
+
+test('the admin pages are for the admin list only and show users, work, prices and spending', async () => {
+  const other = fakeAdapters();
+  other.image = { ...other.image, name: 'second-image', price: () => 9 };
+  const s = setup({ polls: 1 }, { admins: ['boss@dev.local'], spend: { limit: 3_000_000, spent: async () => 500_000 } });
+  s.deps.choices = { image: { first: s.deps.adapters.image, second: other.image } };
+  await s.signIn('a@dev.local', 1000);
+  assert.equal((await s.call('GET', '/api/me')).data.admin, false);
+  assert.equal((await s.call('GET', '/api/admin/overview')).status, 404);
+  const id = await drive(s, 'script');
+  await s.call('POST', `/api/projects/${id}/run-step`, { step: 'characters' });
+
+  await s.signIn('boss@dev.local');
+  assert.equal((await s.call('GET', '/api/me')).data.admin, true);
+  const over = (await s.call('GET', '/api/admin/overview')).data;
+  assert.deepEqual([over.users, over.projects, over.open.queued, over.day.made.text, over.spend.spent], [2, 1, 2, 1, 500_000]);
+  assert.equal(over.credits.held, 8);
+
+  // Users: balance, ledger, a correction up and one down that may not take more than is free.
+  const users = (await s.call('GET', '/api/admin/users')).data.users;
+  const a = users.find((u: any) => u.email === 'a@dev.local');
+  assert.deepEqual([a.projects, a.balance, a.held], [1, 998, 8]);
+  assert.equal((await s.call('POST', `/api/admin/users/${a.id}/credits`, { amount: 50, note: '' })).data.error, 'bad_note');
+  assert.equal((await s.call('POST', `/api/admin/users/${a.id}/credits`, { amount: 50, note: 'thanks' })).data.balance.balance, 1048);
+  assert.equal((await s.call('POST', `/api/admin/users/${a.id}/credits`, { amount: -2000, note: 'too much' })).data.error, 'more_than_free');
+  assert.equal((await s.call('POST', `/api/admin/users/${a.id}/credits`, { amount: -40, note: 'back' })).data.balance.balance, 1008);
+  const detail = (await s.call('GET', `/api/admin/users/${a.id}`)).data;
+  assert.deepEqual(detail.ledger.slice(0, 2).map((l: any) => [l.kind, l.amount, l.note]), [['adjust', -40, 'back'], ['adjust', 50, 'thanks']]);
+  assert.ok(detail.ledger.some((l: any) => l.kind === 'charge' && l.node_kind === 'script'));
+
+  // Work: every project and job; a waiting job can be taken out and its credits come back.
+  assert.deepEqual((await s.call('GET', '/api/admin/projects')).data.projects.map((p: any) => [p.email, p.working]), [['a@dev.local', 2]]);
+  assert.equal((await s.call('GET', `/api/admin/projects/${id}`)).data.nodes.length, (await s.db.all('select id from video_nodes')).length);
+  const jobs = (await s.call('GET', '/api/admin/jobs')).data.jobs;
+  assert.equal(jobs.length, 2);
+  assert.equal((await s.call('POST', `/api/admin/jobs/${jobs[0].id}/cancel`, {})).status, 200);
+  assert.equal((await s.call('POST', `/api/admin/jobs/${jobs[0].id}/cancel`, {})).data.error, 'not_queued');
+  assert.equal((await s.call('GET', `/api/admin/users/${a.id}`)).data.balance.held, 4);
+  assert.equal((await s.call('GET', '/api/admin/jobs?status=failed')).data.jobs[0].error, 'cancelled');
+  await s.work();
+
+  // Prices: a set price replaces the model's own, per second for clips; clearing it brings the model's own back.
+  let set = (await s.call('GET', '/api/admin/settings')).data;
+  assert.deepEqual(set.prices.find((p: any) => p.kind === 'shot'), { kind: 'shot', capability: 'video', perSecond: true, own: 14, set: null });
+  await s.call('POST', '/api/admin/prices', { kind: 'character_design', value: 6 });
+  await s.call('POST', '/api/admin/prices', { kind: 'shot', value: 20 });
+  assert.equal((await s.call('POST', '/api/admin/prices', { kind: 'shot', value: -1 })).data.error, 'bad_amount');
+  let v = (await s.call('GET', `/api/admin/projects/${id}`)).data;
+  assert.equal(v.nodes.find((n: any) => n.kind === 'character_design').price, 6);
+  assert.equal(v.nodes.find((n: any) => n.kind === 'scene_main').price, 4);
+  await s.call('POST', '/api/admin/prices', { kind: 'character_design', value: null });
+  v = (await s.call('GET', `/api/admin/projects/${id}`)).data;
+  assert.equal(v.nodes.find((n: any) => n.kind === 'character_design').price, 4);
+
+  // Models: the work goes to the one chosen, and the choice is kept.
+  assert.deepEqual(set.models.find((m: any) => m.capability === 'image'), { capability: 'image', current: 'fake-image', choices: ['first', 'second'], chosen: 'first' });
+  assert.equal((await s.call('POST', '/api/admin/models', { capability: 'image', name: 'nope' })).data.error, 'bad_model');
+  await s.call('POST', '/api/admin/models', { capability: 'image', name: 'second' });
+  set = (await s.call('GET', '/api/admin/settings')).data;
+  assert.equal(set.models.find((m: any) => m.capability === 'image').current, 'second-image');
+  assert.equal(set.prices.find((p: any) => p.kind === 'board').own, 9);
+  assert.equal(s.deps.adapters.image.name, 'second-image');
+
+  assert.deepEqual((await s.call('GET', '/api/admin/spend')).data.rows, []);
 });
 
 test('another user cannot see or touch a project', async () => {

@@ -8,17 +8,18 @@ import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabaseAccounts } from './accounts.ts';
-import { fakeAdapters, type Adapters } from './adapters.ts';
+import { applyModels } from './admin.ts';
+import { fakeAdapters, type Adapter, type Adapters, type Capability } from './adapters.ts';
 import { handle, type Deps } from './app.ts';
-import { claudePlanner, claudeText } from './claude.ts';
+import { claudePlanner, claudeRelook, claudeText } from './claude.ts';
 import { comfyVideo } from './comfy.ts';
 import { ffmpegCompose } from './compose.ts';
 import { ACCOUNTS } from './config.ts';
-import { tick, type Planner } from './engine.ts';
+import { tick, type Planner, type Relook } from './engine.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
 import { openaiImage } from './openai.ts';
-import { spendGuard } from './spend.ts';
+import { spendGuard, type Spend } from './spend.ts';
 
 /**
  * Which models development uses. Without a settings file everything is the stand-in and nothing costs money.
@@ -28,8 +29,10 @@ import { spendGuard } from './spend.ts';
  *   VIDEO_COMFY_URL=http://... clips from a ComfyUI server running MiniMax H3
  *   VIDEO_COMPOSE=ffmpeg       the final cut joined by ffmpeg on this machine
  *   VIDEO_SPEND_LIMIT_USD=3    the most the paid models may cost in total; without it they are not used
+ *   VIDEO_ADMINS=a@x.jp,b@x.jp who may open the admin pages (admin@dev.local when not set)
+ * Which of the models a kind of work goes to can be switched in the admin pages; the stand-in is always one of the choices.
  */
-function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner } {
+function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner; relook: Relook; choices: Partial<Record<Capability, Record<string, Adapter>>>; spend: Spend; admins: string[] } {
   const env = resolve(here, '..', '.env');
   if (existsSync(env)) process.loadEnvFile(env);
   const e = process.env;
@@ -38,27 +41,31 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   const limit = Number(e.VIDEO_SPEND_LIMIT_USD ?? 0);
   const spend = spendGuard(db, Math.round(limit * 1_000_000));
   const using: string[] = [];
+  // The real model, when there is one, comes first: the first choice is the one used until an admin picks another.
+  const choices: Partial<Record<Capability, Record<string, Adapter>>> = {};
+  const offer = (c: Capability, real: Adapter) => { choices[c] = { [real.name]: real, [adapters[c].name]: adapters[c] }; adapters[c] = real; using.push(`${c} ${real.name}`); };
+  // The stand-in for bringing the script in step with a changed picture: the change is simply appended.
+  let relook: Relook = async (input) => `${input.look} (${input.change})`;
   // The stand-in for the chat box: it proposes to make the script again with the sentence as the change.
   let planner: Planner = async (input) => ({ reply: 'Stand-in planner: this would make the script again.', actions: [{ key: 'script', note: input.text }] });
   if (limit > 0 && e.VIDEO_TEXT === 'claude') {
-    adapters.text = claudeText({ keyFile: e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key'), spend, model: e.VIDEO_TEXT_MODEL });
-    using.push('text ' + adapters.text.name);
-    planner = claudePlanner({ keyFile: e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key'), spend, model: e.VIDEO_TEXT_MODEL });
+    const claude = { keyFile: e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key'), spend, model: e.VIDEO_TEXT_MODEL };
+    offer('text', claudeText(claude));
+    planner = claudePlanner(claude);
+    relook = claudeRelook(claude);
   }
   if (limit > 0 && e.VIDEO_IMAGE === 'openai') {
-    adapters.image = openaiImage({ keyFile: e.VIDEO_OPENAI_KEY_FILE ?? resolve(homedir(), 'keys', 'game-openai.key'), spend, load: files.get, model: e.VIDEO_IMAGE_MODEL });
-    using.push('image ' + adapters.image.name);
+    offer('image', openaiImage({ keyFile: e.VIDEO_OPENAI_KEY_FILE ?? resolve(homedir(), 'keys', 'game-openai.key'), spend, load: files.get, model: e.VIDEO_IMAGE_MODEL }));
   }
   if (e.VIDEO_COMFY_URL) {
-    adapters.video = comfyVideo({ url: e.VIDEO_COMFY_URL, load: files.get });
-    using.push('video ' + adapters.video.name);
+    offer('video', comfyVideo({ url: e.VIDEO_COMFY_URL, load: files.get }));
   }
   if (e.VIDEO_COMPOSE === 'ffmpeg') {
-    adapters.compose = ffmpegCompose({ load: files.get });
-    using.push('compose ffmpeg');
+    offer('compose', ffmpegCompose({ load: files.get }));
   }
   console.log(using.length ? `video: real models in use: ${using.join(', ')}${limit > 0 ? `; spending limit ${limit} USD` : ''}` : 'video: stand-in models only');
-  return { adapters, planner };
+  const admins = (e.VIDEO_ADMINS ?? 'admin@dev.local').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+  return { adapters, planner, relook, choices, spend, admins };
 }
 
 export async function devApi(file?: string) {
@@ -67,8 +74,10 @@ export async function devApi(file?: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = openLocal(path);
   const files = localFiles(db);
-  const { adapters, planner } = realOrFake(db, files, here);
-  const deps: Deps = { db, adapters, planner, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+  const { adapters, planner, relook, choices, spend, admins } = realOrFake(db, files, here);
+  const deps: Deps = { db, adapters, planner, relook, choices, spend, admins, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+
+  await applyModels(deps);
 
   // The worker: one round of the job queue every half second, never two rounds at once.
   let busy = false;

@@ -46,3 +46,7 @@ VIDEO_SPEND_LIMIT_USD=3
 - `VIDEO_SPEND_LIMIT_USD` 是文字和图片两家合计的花费上限，不设就不会调用它们。已花的钱记在 `video_spend` 表里。
 - 文字模型用到 `@anthropic-ai/sdk`，在 `video/` 下执行一次 `npm install`。合成需要本机有 ffmpeg。
 - 改了 `.env` 或 `server/` 下的文件后要重启 `npm run dev`。
+
+## 后台
+
+管理员登录后页面右上角出现“后台”入口（地址 `/admin`）。谁是管理员由 `.env` 里的 `VIDEO_ADMINS` 决定，多个邮箱用逗号分隔；不写时开发环境默认 `admin@dev.local`。花费上限 `VIDEO_SPEND_LIMIT_USD` 只能在 `.env` 里改，后台只显示。

@@ -131,3 +131,22 @@ create table if not exists video_layout (
   x real not null,
   y real not null
 );
+
+-- Nodes the user asked to bring up to date in one go: each is made again as soon as what it needs is
+-- confirmed, and is confirmed by itself when it comes back.
+create table if not exists video_auto (
+  node_id text primary key references video_nodes(id)
+);
+
+-- What a node was (to confirm, or confirmed) before it went out of date, so that it can go back to that
+-- when it turns out that nothing it was made from has changed after all.
+create table if not exists video_was (
+  node_id text primary key references video_nodes(id),
+  status text not null
+);
+
+-- What the people who run the service set: prices in credits and which model each kind of work goes to.
+create table if not exists video_settings (
+  key text primary key,
+  value text not null
+);

@@ -3,7 +3,9 @@
 // This file has no Node imports.
 
 import type { Db } from './db.ts';
-import { ASPECTS, Problem, chat, settlePlan, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { admin } from './admin.ts';
+import type { Adapter, Capability } from './adapters.ts';
+import { ASPECTS, Problem, chat, refresh, settlePlan, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -14,6 +16,12 @@ export interface Deps extends Env {
   accounts?: { url: string; key: string };
   /** Development only: sign in by e-mail alone and add test credits. Never set in production. */
   devLogin?: boolean;
+  /** E-mail addresses of the people who run the service. Only they reach /api/admin/. */
+  admins?: string[];
+  /** The models each kind of work can go to, by name. The first one is used unless another is chosen in the admin pages. */
+  choices?: Partial<Record<Capability, Record<string, Adapter>>>;
+  /** What the service itself has paid the model companies and the most it may pay, in millionths of a US dollar. */
+  spend?: { limit: number; spent(): Promise<number> };
 }
 
 interface User { id: string; email: string; name: string }
@@ -105,7 +113,8 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
 
   const user = await userOf(db, req, now);
-  if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null });
+  const isAdmin = !!user && !!deps.admins?.includes(user.email.toLowerCase());
+  if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null, admin: isAdmin });
   if (!user) throw new Problem('sign_in', 401);
 
   // Changing anything needs a request made by our own pages, not by a form on another site.
@@ -122,6 +131,11 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return json({ balance: await balanceOf(db, user.id) });
   }
 
+  if (path.startsWith('/api/admin/')) {
+    if (!isAdmin) throw new Problem('not_found', 404);
+    return json(await admin(deps, req.method, path.slice('/api/admin/'.length), url.searchParams, post ? await body() : {}));
+  }
+
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
   if (post && path === '/api/projects') return json({ id: await createProject(deps, user.id, await body()) });
 
@@ -134,6 +148,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     }
   }
 
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/refresh$/))) {
+    return json(await refresh(deps, user.id, m[1], (await body()).stop === true));
+  }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/chat$/))) {
     await chat(deps, user.id, m[1], String((await body()).text ?? ''));
     return json({ ok: true });
