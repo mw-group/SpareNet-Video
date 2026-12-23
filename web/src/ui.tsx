@@ -42,15 +42,16 @@ export function Pill({ tone = 'neutral', children }: { tone?: Tone; children: Re
 
 export const inputClass = 'w-full rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink placeholder:text-mute outline-none focus:border-pri';
 
-export function Modal({ title, close, closeLabel, children }: { title: string; close: () => void; closeLabel: string; children: ReactNode }) {
+/** `sticky` is for windows with a lot typed into them: only the close button shuts those, not Escape or a click beside them. */
+export function Modal({ title, close, closeLabel, children, wide, sticky }: { title: string; close: () => void; closeLabel: string; children: ReactNode; wide?: boolean; sticky?: boolean }) {
   useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const on = (e: KeyboardEvent) => { if (e.key === 'Escape' && !sticky) close(); };
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
-  }, [close]);
+  }, [close, sticky]);
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div role="dialog" aria-modal="true" aria-label={title} className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-2xl border border-line bg-card">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !sticky) close(); }}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={cx('flex max-h-[85vh] w-full flex-col rounded-2xl border border-line bg-card', wide ? 'max-w-4xl' : 'max-w-2xl')}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3">
           <h2 className="text-base font-semibold">{title}</h2>
           <button type="button" aria-label={closeLabel} title={closeLabel} onClick={close} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink"><X size={18} /></button>

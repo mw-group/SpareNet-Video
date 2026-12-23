@@ -920,3 +920,30 @@ test('nodes of the user\'s own: made from words and linked pictures, kept throug
   const line = (await s.call('GET', '/api/projects')).data.projects[0];
   assert.equal(line.nodes, v.nodes.filter((n: any) => n.step !== 'free').length);
 });
+
+test('a script edited by hand takes effect at once, and only what the edit touches goes out of date', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 9000);
+  const id = await drive(s);
+  let v = (await s.call('GET', '/api/projects/' + id)).data;
+  const status = (key: string) => v.nodes.find((n: any) => n.key === key)?.status;
+  const node = v.nodes.find((n: any) => n.key === 'script');
+  const script = structuredClone(node.version.data);
+  script.shots[0].picture = 'The hero opens the window instead.';
+  const before = v.balance.balance;
+  assert.equal((await s.call('POST', `/api/nodes/${node.id}/script`, { script, confirm: true })).status, 200);
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.deepEqual([status('script'), status('char:c1:design'), status('scene:s1:main'), status('shot:k1:board'), status('shot:k1:video'), status('shot:k2:board'), status('shot:k2:video'), status('final')],
+    ['confirmed', 'confirmed', 'confirmed', 'stale', 'stale', 'confirmed', 'confirmed', 'stale']);
+  assert.equal(v.balance.balance, before);
+  assert.equal(v.messages.at(-1).code, 'script_written');
+  // A script that does not hold together is turned away and nothing changes.
+  script.shots[0].scene = 'nowhere';
+  assert.equal((await s.call('POST', `/api/nodes/${node.id}/script`, { script, confirm: true })).data.error, 'bad_script');
+  // The order of the shots is part of the film: moving one puts only the film out of date.
+  const moved = structuredClone(v.nodes.find((n: any) => n.key === 'script').version.data);
+  moved.shots.push(moved.shots.splice(1, 1)[0]);
+  await s.call('POST', `/api/nodes/${node.id}/script`, { script: moved, confirm: true });
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.deepEqual([status('shot:k2:board'), status('shot:k2:video'), v.nodes.find((n: any) => n.key === 'shot:k2:board').title], ['confirmed', 'confirmed', String(moved.shots.length)]);
+});

@@ -194,7 +194,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
       if (what === 'own') return json(await ownPicture(deps, user.id, node, b));
       if (what === 'confirm') { await confirmNode(deps, user.id, node); return json({ ok: true }); }
       if (what === 'use') { await useVersion(deps, user.id, node, String(b.version ?? '')); return json({ ok: true }); }
-      if (what === 'script') { await writeScript(deps, user.id, node, b.script); return json({ ok: true }); }
+      if (what === 'script') { await writeScript(deps, user.id, node, b.script, b.confirm === true); return json({ ok: true }); }
     }
   }
 

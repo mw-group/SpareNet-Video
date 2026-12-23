@@ -1,7 +1,7 @@
 // One project: on the left everything that has been made, step by step; on the right what happened and
 // what the project is waiting for now. The page asks again every second while something is being made.
 
-import { Check, History, ImageUp, LayoutGrid, Loader2, RefreshCw, Send, Workflow, X } from 'lucide-react';
+import { Check, History, ImageUp, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, PICTURE_KINDS, api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
@@ -9,6 +9,7 @@ import { errorText } from '../main';
 import { Link } from '../router';
 import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
 import { Canvas } from './canvas';
+import { ScriptEditor } from './script-editor';
 
 export const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
 
@@ -21,6 +22,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
   const [mode, setMode] = useState<'canvas' | 'list'>(() => (localStorage.getItem('video.view') === 'list' ? 'list' : 'canvas'));
   const [picked, setPicked] = useState<string | null>(null);
   const [own, setOwn] = useState<Node | null>(null);
+  const [editing, setEditing] = useState(false);
   const choose = (m: 'canvas' | 'list') => { setMode(m); localStorage.setItem('video.view', m); };
   const balance = useRef('');
 
@@ -75,10 +77,10 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
 
         {mode === 'canvas' ? (
           <div className="relative min-h-0 flex-1">
-            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} />
+            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} edit={() => setEditing(true)} />
             {pickedNode && (
               <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
-                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} />
+                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} />
               </div>
             )}
           </div>
@@ -89,7 +91,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
                 <h2 className="mb-3 text-sm font-semibold text-dim">{stepName(step)}</h2>
                 <div className={cx('grid gap-3', step === 'script' || step === 'final' ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]')}>
                   {view.nodes.filter((n) => n.step === step).map((n) => (
-                    <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} own={() => setOwn(n)} />
+                    <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} own={() => setOwn(n)} edit={() => setEditing(true)} />
                   ))}
                 </div>
               </section>
@@ -131,6 +133,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
         </div>
       </aside>
 
+      {editing && view.nodes[0]?.kind === 'script' && view.nodes[0].version && <ScriptEditor node={view.nodes[0]} close={() => setEditing(false)} done={load} />}
       {own && <OwnModal node={view.nodes.find((n) => n.id === own.id) ?? own} close={() => setOwn(null)} done={async () => { setOwn(null); await load(); }} />}
       {history && <HistoryModal node={history} close={() => setHistory(null)} use={async (v) => { await act(`/nodes/${history.id}/use`, { version: v }); setHistory(null); }} />}
     </div>
@@ -251,7 +254,7 @@ export function ScriptText({ data }: { data: any }) {
   );
 }
 
-function NodeCard({ node, act, openHistory, close, own }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void }) {
+function NodeCard({ node, act, openHistory, close, own, edit }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void }) {
   const { t } = useT();
   const [note, setNote] = useState('');
   const busy = node.status === 'queued' || node.status === 'running';
@@ -282,6 +285,7 @@ function NodeCard({ node, act, openHistory, close, own }: { node: Node; act: (pa
             {(node.status === 'review' || node.status === 'stale') && made && (
               <Button size="sm" kind="primary" onClick={() => void act(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
             )}
+            {node.kind === 'script' && made && <Button size="sm" kind="ghost" onClick={edit}><Pencil size={13} />{t('edit.button')}</Button>}
             {PICTURE_KINDS.includes(node.kind) && <Button size="sm" kind="ghost" onClick={own}><ImageUp size={13} />{t('own.button')}</Button>}
             {node.versions > 1 && <Button size="sm" kind="ghost" onClick={openHistory}><History size={13} />{t('node.history', { n: node.versions })}</Button>}
           </div>

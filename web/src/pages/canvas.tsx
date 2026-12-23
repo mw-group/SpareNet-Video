@@ -260,7 +260,7 @@ type Open =
   | { is: 'free'; kind: string; at?: { x: number; y: number }; node?: string }
   | { is: 'refs' | 'give' | 'place' | 'remove'; node: string };
 
-export function Canvas({ projectId, nodes, picked, pick, act, own, history, reload }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act; own: (node: Node) => void; history: (node: Node) => void; reload: () => Promise<void> }) {
+export function Canvas({ projectId, nodes, picked, pick, act, own, history, reload, edit }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act; own: (node: Node) => void; history: (node: Node) => void; reload: () => Promise<void>; edit: () => void }) {
   const { t } = useT();
   const [open, setOpen] = useState<Open | null>(null);
   const [dots, setDots] = useState(() => localStorage.getItem('video.dots') !== 'off');
@@ -375,6 +375,7 @@ export function Canvas({ projectId, nodes, picked, pick, act, own, history, relo
       if (made && !busy) out.push({ label: t('menu.againWith'), icon: <MessageSquarePlus size={14} />, run: () => pick(n.id) });
       if ((n.status === 'review' || n.status === 'stale') && made) out.push({ label: t(n.status === 'stale' ? 'node.keep' : 'node.confirm'), icon: <Check size={14} />, run: () => void act(`/nodes/${n.id}/confirm`) });
       if (PICTURE_KINDS.includes(n.kind) && !busy && n.status !== 'waiting') out.push({ label: t('own.button'), icon: <ImageUp size={14} />, run: () => own(n) });
+      if (n.kind === 'script' && made && !busy) out.push({ label: t('edit.button'), icon: <Pencil size={14} />, run: edit });
       if (n.versions > 1) out.push({ label: t('node.history', { n: n.versions }), icon: <History size={14} />, run: () => history(n) });
     }
     if (isFree) {

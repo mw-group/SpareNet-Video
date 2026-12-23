@@ -393,7 +393,7 @@ export async function useVersion(env: Env, user: string, nodeId: string, version
 }
 
 /** The user's own script in place of the model's. Costs nothing. */
-export async function writeScript(env: Env, user: string, nodeId: string, data: unknown) {
+export async function writeScript(env: Env, user: string, nodeId: string, data: unknown, settled = false) {
   const { node } = await nodeOf(env, user, nodeId);
   if (node.kind !== 'script') throw new Problem('not_script');
   if (node.status === 'queued' || node.status === 'running') throw new Problem('busy', 409);
@@ -402,6 +402,9 @@ export async function writeScript(env: Env, user: string, nodeId: string, data: 
   await addVersion(env, node, { data }, {}, 'user', 0, '');
   await env.db.run(`update video_nodes set status = 'review', error = null where id = ?`, node.id);
   await markStale(env, node.id);
+  // Written by hand in the editor: the user has seen every word of it, so it counts as agreed to at once,
+  // and what the changes do not touch stays as it was.
+  if (settled) { await confirm(env, { ...node, status: 'review' }); await say(env, node.project_id, 'user', 'script_written'); }
   await settle(env, node.project_id);
 }
 
