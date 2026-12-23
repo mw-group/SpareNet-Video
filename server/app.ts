@@ -5,6 +5,7 @@
 import type { Db } from './db.ts';
 import { admin } from './admin.ts';
 import type { Adapter, Capability } from './adapters.ts';
+import { credits, library } from './library.ts';
 import { ASPECTS, Problem, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
@@ -116,6 +117,8 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   const isAdmin = !!user && !!deps.admins?.includes(user.email.toLowerCase());
   if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null, admin: isAdmin });
   if (!user) throw new Problem('sign_in', 401);
+  if (get && path === '/api/credits') return json(await credits(db, user.id));
+  if (get && path === '/api/library') return json({ items: await library(db, user.id) });
 
   // Changing anything needs a request made by our own pages, not by a form on another site.
   if (!get) {

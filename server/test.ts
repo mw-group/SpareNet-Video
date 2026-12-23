@@ -947,3 +947,45 @@ test('a script edited by hand takes effect at once, and only what the edit touch
   v = (await s.call('GET', '/api/projects/' + id)).data;
   assert.deepEqual([status('shot:k2:board'), status('shot:k2:video'), v.nodes.find((n: any) => n.key === 'shot:k2:board').title], ['confirmed', 'confirmed', String(moved.shots.length)]);
 });
+
+test('the credits page shows where credits went, and a settled picture can be used again in another project', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 5000);
+  const first = await drive(s, 'characters');
+  const c = (await s.call('GET', '/api/credits')).data;
+  assert.equal(c.lines.at(-1).kind, 'topup');
+  assert.equal(c.lines.at(-1).amount, 5000);
+  const charges = c.lines.filter((l: any) => l.kind === 'charge');
+  assert.ok(charges.length > 0 && charges.every((l: any) => l.amount < 0 && l.project.id === first && l.node.kind));
+  assert.equal(c.spent, -charges.reduce((a: number, l: any) => a + l.amount, 0));
+  assert.deepEqual(c.projects.map((p: any) => [p.id, p.spent]), [[first, c.spent]]);
+  assert.equal(c.balance.balance, 5000 - c.spent);
+
+  const items = (await s.call('GET', '/api/library')).data.items;
+  assert.ok(items.some((i: any) => i.kind === 'character_design' && !i.own && i.project.id === first && i.file.startsWith('/api/files/')));
+  // The stand-in models draw SVG, which is never taken as a user's picture; a real PNG is brought in to pass on.
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1]).toString('base64');
+  const source = (await s.call('GET', '/api/projects/' + first)).data.nodes.find((n: any) => n.kind === 'character_design');
+  assert.equal((await s.call('POST', `/api/nodes/${source.id}/own`, { mime: 'image/png', data: PNG })).status, 200);
+  const design = (await s.call('GET', '/api/library')).data.items.find((i: any) => i.own);
+  assert.ok(design && design.project.id === first);
+
+  // The same picture becomes a character's design in a second project, as it is and at no cost.
+  const second = await drive(s, 'script');
+  const view = (await s.call('GET', '/api/projects/' + second)).data;
+  const target = view.nodes.find((n: any) => n.kind === 'character_design');
+  const before = (await s.call('GET', '/api/credits')).data.balance.balance;
+  const used = await s.call('POST', `/api/nodes/${target.id}/own`, { from: design.id });
+  assert.equal(used.status, 200);
+  const after = (await s.call('GET', '/api/projects/' + second)).data.nodes.find((n: any) => n.id === target.id);
+  assert.equal(after.status, 'review');
+  assert.equal((await s.call('GET', '/api/credits')).data.balance.balance, before);
+  assert.ok((await s.call('GET', '/api/library')).data.items.some((i: any) => i.own && i.project.id === second));
+
+  // Somebody else sees none of it and cannot take it.
+  await s.signIn('b@dev.local', 100);
+  assert.deepEqual((await s.call('GET', '/api/library')).data.items, []);
+  const mine = await drive(s, 'script');
+  const node = (await s.call('GET', '/api/projects/' + mine)).data.nodes.find((n: any) => n.kind === 'character_design');
+  assert.equal((await s.call('POST', `/api/nodes/${node.id}/own`, { from: design.id })).status, 404);
+});

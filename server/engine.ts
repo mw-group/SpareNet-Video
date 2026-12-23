@@ -645,13 +645,23 @@ export const OWN_LIMIT = 10 * 1024 * 1024;
  * made from it and the words, at the price of one picture; later versions start from it as well.
  * `remove` takes the user's picture away from the node again (versions already made stay).
  */
-export async function ownPicture(env: Env, user: string, nodeId: string, input: { mime?: unknown; data?: unknown; prompt?: unknown; exact?: unknown; remove?: unknown }): Promise<{ cost: number }> {
+export async function ownPicture(env: Env, user: string, nodeId: string, input: { mime?: unknown; data?: unknown; from?: unknown; prompt?: unknown; exact?: unknown; remove?: unknown }): Promise<{ cost: number }> {
   const { node, project } = await nodeOf(env, user, nodeId);
   if (CAPABILITY[node.kind] !== 'image') throw new Problem('not_picture');
   if (!RUNNABLE.includes(node.status)) throw new Problem(node.status === 'waiting' ? 'not_ready' : 'busy', 409);
   if (input.remove === true) { await env.db.run('delete from video_own where node_id = ?', node.id); return { cost: 0 }; }
-  const mime = String(input.mime ?? '');
-  const data = typeof input.data === 'string' ? input.data : '';
+  let mime = String(input.mime ?? '');
+  let data = typeof input.data === 'string' ? input.data : '';
+  if (typeof input.from === 'string') {
+    // A picture from the user's library: a version of a picture node in any project of the same user.
+    const v = await env.db.get<{ file: string | null }>(`select v.file from video_versions v join video_nodes n on n.id = v.node_id join video_projects p on p.id = n.project_id where v.id = ? and p.user_id = ? and v.mime like 'image/%'`, input.from, user);
+    const f = v?.file ? await env.files.get(v.file) : null;
+    if (!f) throw new Problem('not_found', 404);
+    mime = f.mime;
+    let text = '';
+    for (let i = 0; i < f.bytes.length; i += 0x8000) text += String.fromCharCode(...f.bytes.subarray(i, i + 0x8000));
+    data = btoa(text);
+  }
   if (!PICTURES[mime] || !data) throw new Problem('bad_picture');
   if (data.length > (OWN_LIMIT * 4) / 3 + 4) throw new Problem('picture_too_big', 413);
   let bytes: Uint8Array;
