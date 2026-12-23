@@ -22,6 +22,8 @@ export interface Env {
   planner?: Planner;
   /** Rewrites the written look of a character or place after its picture was changed by a request in words. */
   relook?: Relook;
+  /** Writes the look of a character or place from a picture the user supplied. */
+  see?: See;
   now?: () => Date;
   /** How often one job may be handed to a model before it counts as failed. */
   maxTries?: number;
@@ -38,6 +40,7 @@ export interface PlanInput {
 /** What the planner proposes. `note` is the change in words the picture or text model will be given. */
 export interface Plan { reply: string; actions: { key: string; note: string }[] }
 export type Planner = (input: PlanInput) => Promise<Plan>;
+export type See = (input: { what: 'character' | 'place'; name: string; look: string; picture: { mime: string; bytes: Uint8Array } }) => Promise<string>;
 export type Relook = (input: { what: 'character' | 'place'; name: string; look: string; change: string }) => Promise<string>;
 
 /** Something the caller did wrong or cannot do now. `code` is what the website turns into words. */
@@ -133,8 +136,19 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
   }
   const adapter = env.adapters[CAPABILITY[node.kind]];
   const ask = buildAsk(node.key, node.kind, project, node.kind === 'script' ? null : await scriptOf(env, project.id), up, adapter.limits, note);
+  // A picture of the user's own, when the node has one: the model is shown it and told to follow it.
+  const own = ask.capability === 'image' ? await env.db.get<{ file: string; prompt: string; exact: number }>('select file, prompt, exact from video_own where node_id = ?', node.id) : undefined;
+  if (own && ask.refs.length >= adapter.limits.refs && adapter.limits.refs > 0) ask.refs.pop();
+  if (own && ask.refs.length < adapter.limits.refs) {
+    ask.refs.push({ file: own.file, label: 'a picture supplied by the user' });
+    const n = ask.refs.length;
+    ask.prompt = own.exact && own.prompt
+      ? `${own.prompt} Picture ${n} is the picture supplied by the user.${note ? ` Change asked for: ${note}` : ''}`
+      : `${ask.prompt} Picture ${n} is supplied by the user as the model for this picture: keep who or what it shows and how it looks, and draw it the way described here.${own.prompt ? ` The user asks: ${own.prompt}` : ''}`;
+    uses[OWN] = own.file;
+  }
   // What the node is made from, in words. Two requests with the same print and the same reference versions give the same thing.
-  const print = JSON.stringify([ask.prompt, ask.input ?? null]);
+  const print = JSON.stringify(own ? [ask.prompt, ask.input ?? null, own.file] : [ask.prompt, ask.input ?? null]);
   // A picture made again with a change starts from the picture as it is, so that only the change differs.
   if (note && ask.capability === 'image' && node.version_id && ask.refs.length < adapter.limits.refs) {
     const now = await env.db.get<{ file: string | null }>('select file from video_versions where id = ?', node.version_id);
@@ -162,6 +176,10 @@ export async function priceOf(env: Env, kind: string, ask: Ask): Promise<number>
 const RUNNABLE: Status[] = ['ready', 'review', 'confirmed', 'failed', 'stale'];
 /** Under this name a version keeps, next to the versions it used, the print of the request it was made from. */
 const PRINT = '_ask';
+/** Under this name a version keeps the user's own picture it was made from. */
+const OWN = '_own';
+/** The print of a version that is the user's own picture as it came: no change of words makes it out of date. */
+const AS_IT_IS = '*';
 
 /** Make a node, or make it again. `note` is what the user wants different this time. */
 export async function runNode(env: Env, user: string, nodeId: string, note = '', quiet = false): Promise<{ cost: number }> {
@@ -216,6 +234,7 @@ async function reconcile(env: Env, project: string, script: Script) {
     await env.db.run('delete from video_layout where node_id = ?', n.id);
     await env.db.run('delete from video_auto where node_id = ?', n.id);
     await env.db.run('delete from video_was where node_id = ?', n.id);
+    await env.db.run('delete from video_own where node_id = ?', n.id);
     await env.db.run('delete from video_nodes where id = ?', n.id);
     have.delete(key);
   }
@@ -266,9 +285,11 @@ async function restore(env: Env, projectId: string) {
     if (!made) continue;
     const needs = await needsOf(env, row.id);
     if (!needs.every((n) => n.status === 'confirmed' && (n.kind === 'script' || uses[n.id] === n.version_id))) continue;
-    let print: string;
-    try { print = (await prepare(env, row, project, written(v) ? '' : v.note)).print; } catch { continue; }
-    if (print !== made) continue;
+    if (made !== AS_IT_IS) {
+      let print: string;
+      try { print = (await prepare(env, row, project, written(v) ? '' : v.note)).print; } catch { continue; }
+      if (print !== made) continue;
+    }
     await env.db.run('update video_nodes set status = ? where id = ?', was.status, row.id);
     await env.db.run('delete from video_was where node_id = ?', row.id);
   }
@@ -295,9 +316,15 @@ function written(v: VersionRow): boolean {
  * goes out of date by this: later pictures follow the settled picture, not the words.
  */
 async function absorb(env: Env, node: NodeRow) {
-  if (!env.relook || !node.version_id) return;
+  if (!node.version_id) return;
   const v = await env.db.get<VersionRow>('select * from video_versions where id = ?', node.version_id);
-  if (!v || !v.note || written(v)) return;
+  if (!v || written(v)) return;
+  // Two ways the picture can have left the words behind: it was changed by a request in words, or it comes from a picture of the user's own.
+  const mine = !!(JSON.parse(v.uses) as Record<string, string>)[OWN] || (JSON.parse(v.uses) as Record<string, string>)[PRINT] === AS_IT_IS;
+  const seen = mine && env.see && v.file ? await env.files.get(v.file) : null;
+  // A picture the text model cannot read (the stand-in draws SVG) is left alone.
+  const look0 = seen && /^image\/(png|jpeg|webp)$/.test(seen.mime) ? seen : null;
+  if (!look0 && !(v.note && env.relook)) return;
   const holder = await env.db.get<{ id: string; data: string }>('select v.id, v.data from video_nodes n join video_versions v on v.id = n.version_id where n.project_id = ? and n.key = ?', node.project_id, SCRIPT_KEY);
   const project = await env.db.get<ProjectRow>('select * from video_projects where id = ?', node.project_id);
   if (!holder || !project) return;
@@ -306,7 +333,8 @@ async function absorb(env: Env, node: NodeRow) {
   const entry = (node.kind === 'character_design' ? script.characters : script.scenes).find((x) => x.id === which);
   if (!entry) return;
   try {
-    const look = (await env.relook({ what: node.kind === 'character_design' ? 'character' : 'place', name: entry.name, look: entry.look, change: v.note })).trim();
+    const what = node.kind === 'character_design' ? 'character' as const : 'place' as const;
+    const look = (look0 ? await env.see!({ what, name: entry.name, look: entry.look, picture: look0 }) : await env.relook!({ what, name: entry.name, look: entry.look, change: v.note })).trim();
     if (look.length < 3 || look.length > 3000) throw new Error('no usable description came back');
     entry.look = look;
     await env.db.run('update video_versions set data = ? where id = ?', JSON.stringify(script), holder.id);
@@ -315,7 +343,7 @@ async function absorb(env: Env, node: NodeRow) {
     let data: Record<string, unknown> = {};
     try { const d = JSON.parse(v.data); if (d && typeof d === 'object') data = d; } catch { /* keep the empty one */ }
     await env.db.run('update video_versions set data = ? where id = ?', JSON.stringify({ ...data, written: true }), v.id);
-    uses[PRINT] = (await prepare(env, node, project, '')).print;
+    if (uses[PRINT] !== AS_IT_IS) uses[PRINT] = (await prepare(env, node, project, '')).print;
     await env.db.run('update video_versions set uses = ? where id = ?', JSON.stringify(uses), v.id);
     await say(env, node.project_id, 'system', 'look_updated', { kind: node.kind, title: node.title });
   } catch (e) {
@@ -589,6 +617,59 @@ export async function settlePlan(env: Env, user: string, projectId: string, mess
   return { started, skipped };
 }
 
+const PICTURES: Record<string, (b: Uint8Array) => boolean> = {
+  'image/png': (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
+  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
+  'image/webp': (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50,
+};
+export const OWN_LIMIT = 10 * 1024 * 1024;
+
+/**
+ * A picture of the user's own for a node that holds a picture. Without words it becomes the node's next
+ * version as it is and costs nothing. With words it is kept as the node's model and a new version is
+ * made from it and the words, at the price of one picture; later versions start from it as well.
+ * `remove` takes the user's picture away from the node again (versions already made stay).
+ */
+export async function ownPicture(env: Env, user: string, nodeId: string, input: { mime?: unknown; data?: unknown; prompt?: unknown; exact?: unknown; remove?: unknown }): Promise<{ cost: number }> {
+  const { node, project } = await nodeOf(env, user, nodeId);
+  if (CAPABILITY[node.kind] !== 'image') throw new Problem('not_picture');
+  if (!RUNNABLE.includes(node.status)) throw new Problem(node.status === 'waiting' ? 'not_ready' : 'busy', 409);
+  if (input.remove === true) { await env.db.run('delete from video_own where node_id = ?', node.id); return { cost: 0 }; }
+  const mime = String(input.mime ?? '');
+  const data = typeof input.data === 'string' ? input.data : '';
+  if (!PICTURES[mime] || !data) throw new Problem('bad_picture');
+  if (data.length > (OWN_LIMIT * 4) / 3 + 4) throw new Problem('picture_too_big', 413);
+  let bytes: Uint8Array;
+  try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)); } catch { throw new Problem('bad_picture'); }
+  // The file must be what it says it is: nothing but a real picture is stored and served.
+  if (bytes.length < 16 || !PICTURES[mime](bytes)) throw new Problem('bad_picture');
+  const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 1000) : '';
+  const file: MadeFile = { mime, encoding: 'base64', body: data };
+
+  if (!prompt) {
+    await env.db.run('delete from video_own where node_id = ?', node.id);
+    await addVersion(env, node, { data: { own: true }, file }, { [PRINT]: AS_IT_IS }, 'own', 0, '');
+    await env.db.run(`update video_nodes set status = 'review', error = null where id = ?`, node.id);
+    await markStale(env, node.id);
+    await settle(env, project.id);
+    await say(env, project.id, 'user', 'own_used', { kind: node.kind, title: node.title });
+    return { cost: 0 };
+  }
+  const kept = await env.files.put(file);
+  const before = await env.db.get<{ file: string; prompt: string; exact: number }>('select file, prompt, exact from video_own where node_id = ?', node.id);
+  await env.db.run('insert into video_own (node_id, file, prompt, exact) values (?, ?, ?, ?) on conflict(node_id) do update set file = excluded.file, prompt = excluded.prompt, exact = excluded.exact', node.id, kept, prompt, input.exact === true ? 1 : 0);
+  try {
+    const out = await runNode(env, user, node.id, '', true);
+    await say(env, project.id, 'user', 'own_made', { kind: node.kind, title: node.title, prompt });
+    return out;
+  } catch (e) {
+    // Nothing was started (too few credits, say): the node goes back to what it was made from before.
+    if (before) await env.db.run('update video_own set file = ?, prompt = ?, exact = ? where node_id = ?', before.file, before.prompt, before.exact, node.id);
+    else await env.db.run('delete from video_own where node_id = ?', node.id);
+    throw e;
+  }
+}
+
 /** Takes a job that is still waiting for its turn out of the queue. One that is with a model already cannot be called back. */
 export async function cancelJob(env: Env, jobId: string): Promise<void> {
   const job = await env.db.get<JobRow>('select * from video_jobs where id = ?', jobId);
@@ -643,6 +724,7 @@ export async function view(env: Env, user: string, projectId: string) {
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const deps = await env.db.all<{ node_id: string; on_id: string }>('select d.node_id, d.on_id from video_deps d join video_nodes n on n.id = d.node_id where n.project_id = ?', projectId);
   const placed = new Map((await env.db.all<{ node_id: string; x: number; y: number }>('select l.node_id, l.x, l.y from video_layout l join video_nodes n on n.id = l.node_id where n.project_id = ?', projectId)).map((l) => [l.node_id, { x: l.x, y: l.y }]));
+  const owns = new Map((await env.db.all<{ node_id: string; file: string; prompt: string; exact: number }>('select o.* from video_own o join video_nodes n on n.id = o.node_id where n.project_id = ?', projectId)).map((o) => [o.node_id, { file: o.file, prompt: o.prompt, exact: !!o.exact }]));
   const out = [];
   for (const n of nodes) {
     const v = n.version_id ? await env.db.get<VersionRow>('select * from video_versions where id = ?', n.version_id) : undefined;
@@ -656,6 +738,7 @@ export async function view(env: Env, user: string, projectId: string) {
       needs: deps.filter((d) => d.node_id === n.id).map((d) => byId.get(d.on_id)?.key ?? ''),
       versions: count?.n ?? 0,
       at: placed.get(n.id) ?? null,
+      own: owns.get(n.id) ?? null,
       version: v ? { id: v.id, n: v.n, data: JSON.parse(v.data), file: v.file, mime: v.mime, model: v.model, cost: v.cost, note: v.note, created_at: v.created_at } : null,
     });
   }

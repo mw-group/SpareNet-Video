@@ -671,3 +671,90 @@ test('a script or picture made again with a change is handed what there is now',
   await s.work();
   assert.deepEqual(drawn.at(-1)!.refs, []);
 });
+
+test('a picture of the user\'s own becomes a version as it is, or the model a new version is made from', async () => {
+  const drawn: Ask[] = [];
+  const seen: any[] = [];
+  const s = setup({}, { see: async (input) => { seen.push([input.what, input.name, input.picture.mime, input.picture.bytes.length]); return 'as in the picture'; } });
+  const draw = s.deps.adapters.image.submit;
+  // The stand-in answers with a real PNG here, so that reading the picture can be tried.
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1]).toString('base64');
+  const poll = s.deps.adapters.image.poll;
+  s.deps.adapters.image = { ...s.deps.adapters.image, submit: async (ask) => { drawn.push(ask); return draw(ask); }, poll: async (t) => { const p = await poll(t); return p.state === 'done' ? { state: 'done', made: { data: {}, file: { mime: 'image/png', encoding: 'base64', body: png } } } : p; } };
+  await s.signIn('a@dev.local', 5000);
+  const id = await drive(s, 'storyboard');
+  const look = async () => (await s.call('GET', '/api/projects/' + id)).data;
+  let v = await look();
+  const node = (key: string) => v.nodes.find((n: any) => n.key === key);
+  const design = node('char:c1:design');
+  const before = v.balance.balance;
+
+  // What is not a picture is turned away, and so is a file that only claims to be one.
+  assert.equal((await s.call('POST', `/api/nodes/${node('script').id}/own`, { mime: 'image/png', data: png })).data.error, 'not_picture');
+  assert.equal((await s.call('POST', `/api/nodes/${design.id}/own`, { mime: 'image/svg+xml', data: png })).data.error, 'bad_picture');
+  assert.equal((await s.call('POST', `/api/nodes/${design.id}/own`, { mime: 'image/jpeg', data: png })).data.error, 'bad_picture');
+
+  // As it is: a new version at no cost, to confirm; what was built on the old one is out of date.
+  assert.deepEqual((await s.call('POST', `/api/nodes/${design.id}/own`, { mime: 'image/png', data: png })).data, { cost: 0 });
+  v = await look();
+  assert.deepEqual([node('char:c1:design').status, node('char:c1:design').version.model, node('char:c1:design').version.cost, node('char:c1:turn').status, v.balance.balance], ['review', 'own', 0, 'stale', before]);
+  assert.equal((await s.deps.files.get(node('char:c1:design').version.file))?.mime, 'image/png');
+
+  // Confirmed: the script's words are written from the picture.
+  await s.call('POST', `/api/nodes/${design.id}/confirm`, {});
+  v = await look();
+  assert.deepEqual(seen, [['character', 'Hero', 'image/png', 20]]);
+  assert.equal(node('script').version.data.characters[0].look, 'as in the picture');
+  // The three views are made again from the user's picture.
+  await s.call('POST', `/api/projects/${id}/refresh`, {});
+  await s.work();
+  v = await look();
+  assert.equal(drawn.at(-1)!.refs[0].file.length > 0, true);
+  assert.ok(drawn.filter((a) => a.task === 'character_turn').at(-1)!.refs.some((r) => r.file === node('char:c1:design').version.file));
+
+  // A later script leaves the user's picture alone even though its words changed.
+  const next = structuredClone(node('script').version.data) as Script;
+  next.characters[0].look = 'rewritten by hand';
+  await s.call('POST', `/api/nodes/${node('script').id}/script`, { script: next });
+  await s.call('POST', `/api/nodes/${node('script').id}/confirm`, {});
+  v = await look();
+  assert.equal(node('char:c1:design').status, 'confirmed');
+
+  // With words: the picture is the model, the words are added to the usual request, and it costs one picture.
+  const place = node('scene:s1:main');
+  const count = drawn.length;
+  assert.deepEqual((await s.call('POST', `/api/nodes/${place.id}/own`, { mime: 'image/png', data: png, prompt: 'at night, with lanterns' })).data, { cost: 4 });
+  await s.work();
+  v = await look();
+  const asked = drawn[count];
+  assert.equal(asked.refs.length, 1);
+  assert.equal(asked.refs[0].label, 'a picture supplied by the user');
+  assert.match(asked.prompt, /^Style: .*The place "First place".*Picture 1 is supplied by the user as the model.*The user asks: at night, with lanterns$/);
+  assert.deepEqual([node('scene:s1:main').status, node('scene:s1:main').version.n, node('scene:s1:main').own.prompt, node('scene:s1:main').own.exact], ['review', 2, 'at night, with lanterns', false]);
+  // Made again later, it still starts from the user's picture.
+  await s.call('POST', `/api/nodes/${place.id}/run`, { note: 'more fog' });
+  await s.work();
+  assert.equal(drawn.at(-1)!.refs[0].label, 'a picture supplied by the user');
+  assert.match(drawn.at(-1)!.prompt, /more fog/);
+
+  // "Exactly my words": nothing of the usual request is added.
+  await s.call('POST', `/api/nodes/${place.id}/own`, { mime: 'image/png', data: png, prompt: 'A harbour at dawn.', exact: true });
+  await s.work();
+  assert.equal(drawn.at(-1)!.prompt, 'A harbour at dawn. Picture 1 is the picture supplied by the user.');
+
+  // Taken away again: the next version is made from the script's words alone.
+  assert.equal((await s.call('POST', `/api/nodes/${place.id}/own`, { remove: true })).status, 200);
+  await s.call('POST', `/api/nodes/${place.id}/run`, {});
+  await s.work();
+  assert.deepEqual(drawn.at(-1)!.refs, []);
+
+  // Without the credits nothing is kept.
+  const poor = setup();
+  await poor.signIn('p@dev.local', 2 + 4 * 6 + 4 * 2);
+  const pid = await drive(poor, 'characters');
+  const pn = (await poor.call('GET', '/api/projects/' + pid)).data.nodes.find((n: any) => n.key === 'char:c1:design');
+  const left = (await poor.call('GET', '/api/projects/' + pid)).data.balance.free;
+  await poor.db.run(`insert into video_ledger (user_id, kind, amount, held, note, created_at) select id, 'adjust', ?, 0, 'test', '2026' from video_users`, 1 - left);
+  assert.equal((await poor.call('POST', `/api/nodes/${pn.id}/own`, { mime: 'image/png', data: png, prompt: 'x y' })).data.error, 'no_credit');
+  assert.equal((await poor.call('GET', '/api/projects/' + pid)).data.nodes.find((n: any) => n.id === pn.id).own, null);
+});

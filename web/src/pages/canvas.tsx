@@ -5,9 +5,9 @@
 
 import { Background, Controls, Handle, MiniMap, Position, ReactFlow, type Edge, type Node as FlowNode, type NodeChangeset, type NodeProps } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Check, Loader2, RefreshCw, Wand2 } from 'lucide-react';
+import { Check, ImageUp, Loader2, RefreshCw, Wand2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, type Node, type Status } from '../api';
+import { PICTURE_KINDS, api, type Node, type Status } from '../api';
 import { useT, type Key } from '../i18n';
 import { Button, Pill, cx } from '../ui';
 import { Picture, TONE } from './project';
@@ -103,7 +103,7 @@ export function autoLayout(nodes: Node[]): Placed {
 const LINE: Record<Status, string> = { waiting: 'var(--line)', ready: 'var(--line)', queued: 'var(--warn)', running: 'var(--warn)', review: 'var(--pri)', confirmed: 'var(--ok)', failed: 'var(--err)', stale: 'var(--warn)' };
 
 type Act = (path: string, body?: unknown) => Promise<void>;
-type CardData = { node: Node; picked: boolean; script: ScriptData | null; act: Act };
+type CardData = { node: Node; picked: boolean; script: ScriptData | null; act: Act; own: (node: Node) => void };
 
 /** A label with its text, for the small facts under a picture. */
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -172,7 +172,7 @@ function Media({ node }: { node: Node }) {
 
 const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
   const { t } = useT();
-  const { node, picked, script, act } = data;
+  const { node, picked, script, act, own } = data;
   const { w, h } = sizeOf(node.kind);
   const busy = node.status === 'queued' || node.status === 'running';
   const made = !!node.version;
@@ -198,13 +198,17 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
       <div className="mt-auto shrink-0 space-y-1.5">
         {v?.note && <div className="line-clamp-2 text-xs text-warn">{t('msg.note', { note: v.note })}</div>}
         {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: v.cost })} · {v.model}</div>}
-        {!busy && node.status !== 'waiting' && node.status !== 'confirmed' && (
+        {node.own && <div className="truncate text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</div>}
+        {!busy && node.status !== 'waiting' && (
           <div className="nodrag flex flex-wrap gap-1.5">
             {node.price !== null && (node.status === 'ready' || node.status === 'failed' || node.status === 'stale') && (
               <Button size="sm" kind={made ? 'soft' : 'primary'} onClick={press(`/nodes/${node.id}/run`, {})}>{made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: node.price })}</Button>
             )}
             {(node.status === 'review' || node.status === 'stale') && made && (
               <Button size="sm" kind="primary" onClick={press(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
+            )}
+            {PICTURE_KINDS.includes(node.kind) && (
+              <Button size="sm" kind="ghost" title={t('own.button')} aria-label={t('own.button')} onClick={(e) => { e.stopPropagation(); own(node); }}><ImageUp size={13} />{node.status === 'confirmed' || !made ? t('own.button') : null}</Button>
             )}
           </div>
         )}
@@ -231,7 +235,7 @@ const handlesOf = (kind: string) => {
   ];
 };
 
-export function Canvas({ projectId, nodes, picked, pick, act }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act }) {
+export function Canvas({ projectId, nodes, picked, pick, act, own }: { projectId: string; nodes: Node[]; picked: string | null; pick: (id: string | null) => void; act: Act; own: (node: Node) => void }) {
   const { t } = useT();
   // Positions being dragged right now. They win over what the server last said until the drag is saved.
   const [moved, setMoved] = useState<Map<string, { x: number; y: number }>>(new Map());
@@ -253,11 +257,11 @@ export function Canvas({ projectId, nodes, picked, pick, act }: { projectId: str
     ...(free ? [] : auto.titles.map((x): FlowNode => ({ id: 'title:' + x.id, type: 'title', position: { x: x.x, y: x.y }, data: { text: t(('step.' + x.step) as Key) }, draggable: false, selectable: false, connectable: false, width: 300, height: 36 }))),
     ...nodes.map((n): FlowNode => ({
       id: n.id, type: 'card', position: moved.get(n.id) ?? (reset ? null : n.at) ?? auto.at.get(n.id) ?? { x: 0, y: 0 },
-      data: { node: n, picked: n.id === picked, script, act: stable }, draggable: true, selectable: false, connectable: false,
+      data: { node: n, picked: n.id === picked, script, act: stable, own }, draggable: true, selectable: false, connectable: false,
       // Size and line ends are given, not measured, so the canvas can draw at once.
       width: sizeOf(n.kind).w, height: sizeOf(n.kind).h, handles: handlesOf(n.kind),
     })),
-  ], [nodes, moved, auto, picked, reset, script, stable, free, t]);
+  ], [nodes, moved, auto, picked, reset, script, stable, free, t, own]);
 
   const edges = useMemo<Edge[]>(() => {
     const byKey = new Map(nodes.map((n) => [n.key, n]));

@@ -1,9 +1,9 @@
 // One project: on the left everything that has been made, step by step; on the right what happened and
 // what the project is waiting for now. The page asks again every second while something is being made.
 
-import { Check, History, LayoutGrid, Loader2, RefreshCw, Send, Workflow, X } from 'lucide-react';
+import { Check, History, ImageUp, LayoutGrid, Loader2, RefreshCw, Send, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
+import { ApiError, PICTURE_KINDS, api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Link } from '../router';
@@ -20,6 +20,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
   // Canvas or list: the same nodes and the same actions, shown two ways. The choice is remembered on this device.
   const [mode, setMode] = useState<'canvas' | 'list'>(() => (localStorage.getItem('video.view') === 'list' ? 'list' : 'canvas'));
   const [picked, setPicked] = useState<string | null>(null);
+  const [own, setOwn] = useState<Node | null>(null);
   const choose = (m: 'canvas' | 'list') => { setMode(m); localStorage.setItem('video.view', m); };
   const balance = useRef('');
 
@@ -74,10 +75,10 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
 
         {mode === 'canvas' ? (
           <div className="relative min-h-0 flex-1">
-            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} />
+            <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} />
             {pickedNode && (
               <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
-                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} />
+                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} />
               </div>
             )}
           </div>
@@ -88,7 +89,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
                 <h2 className="mb-3 text-sm font-semibold text-dim">{stepName(step)}</h2>
                 <div className={cx('grid gap-3', step === 'script' || step === 'final' ? 'grid-cols-1' : 'grid-cols-[repeat(auto-fill,minmax(230px,1fr))]')}>
                   {view.nodes.filter((n) => n.step === step).map((n) => (
-                    <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} />
+                    <NodeCard key={n.id} node={n} act={act} openHistory={() => setHistory(n)} own={() => setOwn(n)} />
                   ))}
                 </div>
               </section>
@@ -130,6 +131,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
         </div>
       </aside>
 
+      {own && <OwnModal node={view.nodes.find((n) => n.id === own.id) ?? own} close={() => setOwn(null)} done={async () => { setOwn(null); await load(); }} />}
       {history && <HistoryModal node={history} close={() => setHistory(null)} use={async (v) => { await act(`/nodes/${history.id}/use`, { version: v }); setHistory(null); }} />}
     </div>
   );
@@ -248,7 +250,7 @@ export function ScriptText({ data }: { data: any }) {
   );
 }
 
-function NodeCard({ node, act, openHistory, close }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void }) {
+function NodeCard({ node, act, openHistory, close, own }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void }) {
   const { t } = useT();
   const [note, setNote] = useState('');
   const busy = node.status === 'queued' || node.status === 'running';
@@ -263,6 +265,7 @@ function NodeCard({ node, act, openHistory, close }: { node: Node; act: (path: s
       </div>
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
       {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}
+      {node.own && <p className="text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</p>}
       {node.status === 'stale' && <p className="text-xs text-warn">{t('node.staleHint')}</p>}
       {node.error && <p className="text-xs text-err">{node.error}</p>}
       {!busy && node.status !== 'waiting' && (
@@ -277,11 +280,71 @@ function NodeCard({ node, act, openHistory, close }: { node: Node; act: (path: s
             {(node.status === 'review' || node.status === 'stale') && made && (
               <Button size="sm" kind="primary" onClick={() => void act(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
             )}
+            {PICTURE_KINDS.includes(node.kind) && <Button size="sm" kind="ghost" onClick={own}><ImageUp size={13} />{t('own.button')}</Button>}
             {node.versions > 1 && <Button size="sm" kind="ghost" onClick={openHistory}><History size={13} />{t('node.history', { n: node.versions })}</Button>}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+const OWN_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+
+/** A picture of the user's own for one node: used as it is, or as the model for a new picture made with a prompt. */
+function OwnModal({ node, close, done }: { node: Node; close: () => void; done: () => Promise<void> }) {
+  const { t, has } = useT();
+  const [file, setFile] = useState<{ mime: string; data: string; url: string } | null>(null);
+  const [prompt, setPrompt] = useState(node.own?.prompt ?? '');
+  const [exact, setExact] = useState(node.own?.exact ?? false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const name = t(('kind.' + node.kind) as Key, { title: node.title });
+
+  const choose = (f: File | undefined) => {
+    setError('');
+    if (!f) return;
+    if (!OWN_TYPES.includes(f.type)) { setError(t('own.wrongType')); return; }
+    if (f.size > 10 * 1024 * 1024) { setError(t('own.tooBig')); return; }
+    const reader = new FileReader();
+    reader.onload = () => { const url = String(reader.result); setFile({ mime: f.type, data: url.slice(url.indexOf(',') + 1), url }); };
+    reader.readAsDataURL(f);
+  };
+  const send = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setError('');
+    try { await api(`/nodes/${node.id}/own`, body); await done(); } catch (e) { setError(e instanceof ApiError && has('err.' + e.code) ? t(('err.' + e.code) as Key) : errorText(e, t, has)); setBusy(false); }
+  };
+  const words = prompt.trim();
+  return (
+    <Modal title={t('own.title', { name })} close={close} closeLabel={t('node.close')}>
+      <div className="space-y-4">
+        {node.own && (
+          <div className="flex items-center gap-3 rounded-xl border border-line p-3">
+            <img src={node.own.file} alt="" className="h-16 w-16 rounded-lg bg-black/30 object-contain" />
+            <div className="min-w-0 flex-1 text-sm"><div>{t('own.inUse')}</div><div className="truncate text-xs text-dim">{node.own.prompt}</div></div>
+            <Button size="sm" disabled={busy} onClick={() => void send({ remove: true })}>{t('own.remove')}</Button>
+          </div>
+        )}
+        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-soft/40 p-4 text-sm text-dim hover:border-pri"
+          onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}>
+          {file ? <img src={file.url} alt="" className="max-h-64 rounded-lg object-contain" /> : <ImageUp size={28} />}
+          <span>{t('own.pick')}</span>
+          <input type="file" accept={OWN_TYPES.join(',')} className="hidden" onChange={(e) => choose(e.target.files?.[0])} />
+        </label>
+        <textarea className={cx(inputClass, 'resize-none')} rows={3} maxLength={1000} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('own.prompt')} aria-label={t('own.prompt')} />
+        <label className={cx('flex items-center gap-2 text-sm', words ? 'text-dim' : 'text-mute')}>
+          <input type="checkbox" checked={exact} disabled={!words} onChange={(e) => setExact(e.target.checked)} />{t('own.exact')}
+        </label>
+        <p className="text-xs text-mute">{t(words ? 'own.hintMake' : 'own.hintAsIs')}</p>
+        {error && <p className="text-sm text-err">{error}</p>}
+        <div className="flex flex-wrap gap-2">
+          {words
+            ? <Button kind="primary" disabled={!file || busy || node.price === null} onClick={() => file && void send({ mime: file.mime, data: file.data, prompt: words, exact })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.make', { n: node.price ?? 0 })}</Button>
+            : <Button kind="primary" disabled={!file || busy} onClick={() => file && void send({ mime: file.mime, data: file.data })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.asIs')}</Button>}
+        </div>
+      </div>
+    </Modal>
   );
 }
 

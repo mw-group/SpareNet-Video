@@ -11,11 +11,11 @@ import { supabaseAccounts } from './accounts.ts';
 import { applyModels } from './admin.ts';
 import { fakeAdapters, type Adapter, type Adapters, type Capability } from './adapters.ts';
 import { handle, type Deps } from './app.ts';
-import { claudePlanner, claudeRelook, claudeText } from './claude.ts';
+import { claudePlanner, claudeRelook, claudeSee, claudeText } from './claude.ts';
 import { comfyVideo } from './comfy.ts';
 import { ffmpegCompose } from './compose.ts';
 import { ACCOUNTS } from './config.ts';
-import { tick, type Planner, type Relook } from './engine.ts';
+import { tick, type Planner, type Relook, type See } from './engine.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
 import { openaiImage } from './openai.ts';
@@ -32,7 +32,7 @@ import { spendGuard, type Spend } from './spend.ts';
  *   VIDEO_ADMINS=a@x.jp,b@x.jp who may open the admin pages (admin@dev.local when not set)
  * Which of the models a kind of work goes to can be switched in the admin pages; the stand-in is always one of the choices.
  */
-function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner; relook: Relook; choices: Partial<Record<Capability, Record<string, Adapter>>>; spend: Spend; admins: string[] } {
+function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner; relook: Relook; see?: See; choices: Partial<Record<Capability, Record<string, Adapter>>>; spend: Spend; admins: string[] } {
   const env = resolve(here, '..', '.env');
   if (existsSync(env)) process.loadEnvFile(env);
   const e = process.env;
@@ -46,6 +46,8 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   const offer = (c: Capability, real: Adapter) => { choices[c] = { [real.name]: real, [adapters[c].name]: adapters[c] }; adapters[c] = real; using.push(`${c} ${real.name}`); };
   // The stand-in for bringing the script in step with a changed picture: the change is simply appended.
   let relook: Relook = async (input) => `${input.look} (${input.change})`;
+  // Reading a picture needs a real model; without one the script's words are left as they are.
+  let see: See | undefined;
   // The stand-in for the chat box: it proposes to make the script again with the sentence as the change.
   let planner: Planner = async (input) => ({ reply: 'Stand-in planner: this would make the script again.', actions: [{ key: 'script', note: input.text }] });
   if (limit > 0 && e.VIDEO_TEXT === 'claude') {
@@ -53,6 +55,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
     offer('text', claudeText(claude));
     planner = claudePlanner(claude);
     relook = claudeRelook(claude);
+    see = claudeSee(claude);
   }
   if (limit > 0 && e.VIDEO_IMAGE === 'openai') {
     offer('image', openaiImage({ keyFile: e.VIDEO_OPENAI_KEY_FILE ?? resolve(homedir(), 'keys', 'game-openai.key'), spend, load: files.get, model: e.VIDEO_IMAGE_MODEL }));
@@ -65,7 +68,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   }
   console.log(using.length ? `video: real models in use: ${using.join(', ')}${limit > 0 ? `; spending limit ${limit} USD` : ''}` : 'video: stand-in models only');
   const admins = (e.VIDEO_ADMINS ?? 'admin@dev.local').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
-  return { adapters, planner, relook, choices, spend, admins };
+  return { adapters, planner, relook, see, choices, spend, admins };
 }
 
 export async function devApi(file?: string) {
@@ -74,8 +77,8 @@ export async function devApi(file?: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = openLocal(path);
   const files = localFiles(db);
-  const { adapters, planner, relook, choices, spend, admins } = realOrFake(db, files, here);
-  const deps: Deps = { db, adapters, planner, relook, choices, spend, admins, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+  const { adapters, planner, relook, see, choices, spend, admins } = realOrFake(db, files, here);
+  const deps: Deps = { db, adapters, planner, relook, see, choices, spend, admins, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
   await applyModels(deps);
 

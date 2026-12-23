@@ -4,7 +4,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import type { Adapter, Ask, Made } from './adapters.ts';
-import type { Plan, PlanInput, Planner, Relook } from './engine.ts';
+import type { Plan, PlanInput, Planner, Relook, See } from './engine.ts';
 import { Declined, background } from './background.ts';
 import type { Spend } from './spend.ts';
 
@@ -197,6 +197,55 @@ export function claudeRelook(options: ClaudeOptions): Relook {
         output_config: { effort: 'low' },
         system: RELOOK_SYSTEM,
         messages: [{ role: 'user', content: user }],
+      }).finalMessage();
+      const u = message.usage as Record<string, number | null | undefined>;
+      const answered = PRICES[message.model] ?? price;
+      cost = ((u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)) * answered.input + (u.output_tokens ?? 0) * answered.output;
+      if (message.stop_reason !== 'end_turn') throw new Error('no usable answer: ' + message.stop_reason);
+      return (message.content as { type: string; text?: string }[]).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('').trim();
+    } finally {
+      await book(cost);
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Writing the look of a character or place from a picture the user supplied.
+
+const SEE_SYSTEM = `A film script holds a written description of each character and place; a picture model draws them from it. The user has replaced the picture of one of them with a picture of their own, and the description has to say what that picture shows.
+
+You are given the picture and the description as it was. Write the description anew from the picture: for a character the age, build, hair, face, clothes and colours, anything that must stay the same from picture to picture; for a place what it is, what stands where, the light and the colours. Describe the drawing style in a few words at the start, as the old description does. Do not describe the pose, the expression of the moment or the plain background of a design sheet. Keep from the old description only what the picture does not contradict and cannot show (for example the age). Write in English, as one paragraph of about the same length as before. Return the description only, with no introduction and no quotation marks.`;
+
+export function claudeSee(options: ClaudeOptions): See {
+  const model = options.model ?? 'claude-opus-5-6';
+  const price = PRICES[model];
+  if (!price) throw new Error(`no price is listed for the text model ${model}`);
+  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
+  let client: any = null;
+  return async (input) => {
+    if (!client) {
+      const { default: Anthropic } = await import('@anthropic-ai/sdk');
+      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+    }
+    const user = `The ${input.what}: ${input.name}\n\nDescription as it was:\n${input.look}`;
+    const maxTokens = 2000;
+    // A picture counts as a few thousand tokens at most, whatever its size in bytes.
+    const ceiling = Math.ceil(((SEE_SYSTEM.length + user.length) / 2 + 8000) * price.input + maxTokens * price.output);
+    const book = await options.spend.reserve('see', model, ceiling);
+    let cost = ceiling;
+    try {
+      const message = await client.beta.messages.stream({
+        model,
+        max_tokens: maxTokens,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        thinking: { type: 'adaptive' },
+        output_config: { effort: 'low' },
+        system: SEE_SYSTEM,
+        messages: [{ role: 'user', content: [
+          { type: 'image', source: { type: 'base64', media_type: input.picture.mime, data: Buffer.from(input.picture.bytes).toString('base64') } },
+          { type: 'text', text: user },
+        ] }],
       }).finalMessage();
       const u = message.usage as Record<string, number | null | undefined>;
       const answered = PRICES[message.model] ?? price;

@@ -5,7 +5,7 @@
 import type { Db } from './db.ts';
 import { admin } from './admin.ts';
 import type { Adapter, Capability } from './adapters.ts';
-import { ASPECTS, Problem, chat, refresh, settlePlan, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -166,12 +166,13 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return json({ ok: true });
   }
 
-  if ((m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/(run|confirm|use|script|versions)$/))) {
+  if ((m = path.match(/^\/api\/nodes\/([0-9a-f-]{36})\/(run|confirm|use|script|versions|own)$/))) {
     const [, node, what] = m;
     if (get && what === 'versions') return json({ versions: await versionsOf(deps, user.id, node) });
     if (post) {
       const b = await body();
       if (what === 'run') return json(await runNode(deps, user.id, node, typeof b.note === 'string' ? b.note : ''));
+      if (what === 'own') return json(await ownPicture(deps, user.id, node, b));
       if (what === 'confirm') { await confirmNode(deps, user.id, node); return json({ ok: true }); }
       if (what === 'use') { await useVersion(deps, user.id, node, String(b.version ?? '')); return json({ ok: true }); }
       if (what === 'script') { await writeScript(deps, user.id, node, b.script); return json({ ok: true }); }

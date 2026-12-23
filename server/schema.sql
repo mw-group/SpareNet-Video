@@ -150,3 +150,12 @@ create table if not exists video_settings (
   key text primary key,
   value text not null
 );
+
+-- A picture of the user's own that a node is made from, with what the user asked for in words. Every
+-- later version of the node starts from it too, until the user takes it away.
+create table if not exists video_own (
+  node_id text primary key references video_nodes(id),
+  file text not null,
+  prompt text not null default '',
+  exact integer not null default 0
+);
