@@ -5,7 +5,7 @@
 import type { Db } from './db.ts';
 import { admin } from './admin.ts';
 import type { Adapter, Capability } from './adapters.ts';
-import { ASPECTS, Problem, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -137,6 +137,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
 
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
+  if (get && path === '/api/estimate') return json({ credits: await estimate(deps, Number(url.searchParams.get('seconds'))) });
   if (post && path === '/api/projects') return json({ id: await createProject(deps, user.id, await body()) });
 
   if ((m = path.match(/^\/api\/projects\/([0-9a-f-]{36})(?:\/(run-step|confirm-step))?$/))) {

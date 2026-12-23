@@ -711,11 +711,48 @@ export async function placeNodes(env: Env, user: string, projectId: string, plac
 
 export interface Stage { step: Step | null; state: 'ready' | 'working' | 'review' | 'waiting' | 'done'; cost: number; count: number }
 
+/** Kinds whose current picture can stand for the whole project on its card, best first. */
+const COVER = ['board', 'scene_main', 'character_design'];
+
 export async function listProjects(env: Env, user: string) {
-  return env.db.all(`select p.id, p.title, p.aspect, p.seconds, p.created_at,
+  const rows = await env.db.all<{ id: string; created_at: string }>(`select p.id, p.title, p.aspect, p.seconds, p.created_at,
       (select count(*) from video_nodes n where n.project_id = p.id) nodes,
-      (select count(*) from video_nodes n where n.project_id = p.id and n.status = 'confirmed') confirmed
+      (select count(*) from video_nodes n where n.project_id = p.id and n.status = 'confirmed') confirmed,
+      (select max(v.created_at) from video_versions v join video_nodes n on n.id = v.node_id where n.project_id = p.id) made_at
     from video_projects p where p.user_id = ? order by p.created_at desc`, user);
+  const out = [];
+  for (const r of rows as (typeof rows[number] & { made_at: string | null })[]) {
+    const current = await env.db.all<{ kind: string; step: Step; status: Status; file: string | null; mime: string | null }>(
+      `select n.kind, n.step, n.status, v.file, v.mime from video_nodes n left join video_versions v on v.id = n.version_id where n.project_id = ? order by n.sort, n.key`, r.id);
+    const picture = COVER.map((k) => current.find((n) => n.kind === k && n.file && n.mime?.startsWith('image/'))).find(Boolean);
+    // The finished film when there is one, else the first clip: what the card plays under the pointer.
+    const film = ['final', 'shot'].map((k) => current.find((n) => n.kind === k && n.file && n.mime?.startsWith('video/'))).find(Boolean);
+    const { made_at, ...line } = r;
+    out.push({
+      ...line,
+      changed_at: made_at && made_at > r.created_at ? made_at : r.created_at,
+      // The first step that still has something open; null once everything is confirmed.
+      step: STEPS.find((s) => current.some((n) => n.step === s && n.status !== 'confirmed')) ?? null,
+      cover: picture?.file ?? null,
+      film: film?.file ?? null,
+    });
+  }
+  return out;
+}
+
+/** Roughly how many shots a film of this length gets, and how many characters and places are assumed, for the estimate. */
+const TYPICAL = { shotSeconds: 6, characters: 2, scenes: 2 };
+
+/** About what a whole film of this length costs in credits, before there is a script to count from. */
+export async function estimate(env: Env, seconds: number): Promise<number> {
+  if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
+  const shots = Math.max(1, Math.round(seconds / TYPICAL.shotSeconds));
+  const one = (kind: string, secs?: number) => priceOf(env, kind, { capability: CAPABILITY[kind], task: kind, prompt: '', refs: [], seconds: secs });
+  let sum = await one('script') + await one('music', seconds) + await one('final');
+  sum += TYPICAL.characters * (await one('character_design') + await one('character_turn') + await one('character_faces'));
+  sum += TYPICAL.scenes * (await one('scene_main') + await one('scene_views'));
+  sum += shots * (await one('board') + await one('shot', Math.ceil(seconds / shots)));
+  return sum;
 }
 
 export async function view(env: Env, user: string, projectId: string) {

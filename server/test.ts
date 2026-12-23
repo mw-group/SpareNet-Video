@@ -758,3 +758,22 @@ test('a picture of the user\'s own becomes a version as it is, or the model a ne
   assert.equal((await poor.call('POST', `/api/nodes/${pn.id}/own`, { mime: 'image/png', data: png, prompt: 'x y' })).data.error, 'no_credit');
   assert.equal((await poor.call('GET', '/api/projects/' + pid)).data.nodes.find((n: any) => n.id === pn.id).own, null);
 });
+
+test('the list of projects carries a cover, the step each one is at, and an estimate exists before a script does', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 5000);
+  const fresh = (await s.call('POST', '/api/projects', { idea: 'a fox finds a lantern', seconds: 12 })).data.id;
+  const done = await drive(s);
+  const list = (await s.call('GET', '/api/projects')).data.projects;
+  const a = list.find((p: any) => p.id === fresh), b = list.find((p: any) => p.id === done);
+  assert.equal(a.step, 'script');
+  assert.equal(a.cover, null);
+  assert.equal(b.step, null);
+  assert.ok(b.cover, 'a finished project shows one of its pictures');
+  // The stand-in models draw pictures only, so there is no clip to play.
+  assert.equal(b.film, null);
+  assert.ok(b.changed_at >= b.created_at);
+  // 12 seconds = 2 shots of 6: script 2 + music 7 + 6 character and 4 place pictures + 2 boards at 4 each + 12 seconds at 14.
+  assert.equal((await s.call('GET', '/api/estimate?seconds=12')).data.credits, 2 + 7 + 12 * 4 + 12 * 14);
+  assert.equal((await s.call('GET', '/api/estimate?seconds=999')).status, 400);
+});

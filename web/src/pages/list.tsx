@@ -1,70 +1,180 @@
-// The user's projects and the form that starts a new one.
+// The start page: the box that starts a new film, and the user's projects as a wall of cover cards.
 
+import { ArrowRight, Check, Clapperboard, Play, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, type Config, type ProjectLine } from '../api';
-import { useT } from '../i18n';
+import { useT, type Key, type Lang } from '../i18n';
 import { errorText } from '../main';
 import { Link, navigate } from '../router';
 import { Button, cx, inputClass } from '../ui';
+
+/** Style cards. `words` is what the models are told; the label shown comes from the text table. */
+const STYLES: { id: string; words: string }[] = [
+  { id: 'watercolor', words: 'soft watercolour picture-book illustration, visible paper texture, gentle colour washes' },
+  { id: 'film3d', words: 'stylised 3D animated film, smooth rounded shapes, warm cinematic lighting' },
+  { id: 'anime', words: 'Japanese cel animation, clean line art, flat colours with soft shading, painted background' },
+  { id: 'papercut', words: 'layered paper-cut collage, cut paper shapes with soft shadows between the layers' },
+  { id: 'pixel', words: '16-bit pixel art, limited palette, crisp square pixels' },
+  { id: 'clay', words: 'stop-motion clay animation, handmade clay figures with visible fingerprints, miniature set' },
+];
+const LENGTHS = [10, 15, 30, 60];
+const EXAMPLES: Key[] = ['new.try1', 'new.try2', 'new.try3', 'new.try4'];
+/** Width and height of the little outline drawn on an aspect button. */
+const SHAPE: Record<string, [number, number]> = { '16:9': [18, 10], '9:16': [9, 16], '1:1': [13, 13] };
+
+/** "3 hours ago" in the interface language. */
+function ago(iso: string, lang: Lang): string {
+  const s = (Date.parse(iso) - Date.now()) / 1000;
+  const f = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' });
+  const a = Math.abs(s);
+  if (a < 3600) return f.format(Math.round(s / 60), 'minute');
+  if (a < 86400) return f.format(Math.round(s / 3600), 'hour');
+  return f.format(Math.round(s / 86400), 'day');
+}
 
 export function ListPage({ config }: { config: Config }) {
   const { t, has } = useT();
   const [projects, setProjects] = useState<ProjectLine[] | null>(null);
   const [idea, setIdea] = useState('');
+  const [picked, setPicked] = useState('');
   const [style, setStyle] = useState('');
   const [seconds, setSeconds] = useState(30);
   const [aspect, setAspect] = useState(config.aspects[0]);
+  const [credits, setCredits] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => { void api<{ projects: ProjectLine[] }>('/projects').then((r) => setProjects(r.projects)); }, []);
+
+  // The estimate follows the length, a moment after the user stops changing it.
+  useEffect(() => {
+    setCredits(null);
+    if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) return;
+    const timer = setTimeout(() => { void api<{ credits: number }>('/estimate?seconds=' + seconds).then((r) => setCredits(r.credits), () => setCredits(null)); }, 250);
+    return () => clearTimeout(timer);
+  }, [seconds]);
 
   const create = async () => {
     setBusy(true);
     setError('');
     try {
-      const r = await api<{ id: string }>('/projects', { idea, style, seconds, aspect });
+      const words = style.trim() || STYLES.find((s) => s.id === picked)?.words || '';
+      const r = await api<{ id: string }>('/projects', { idea, style: words, seconds, aspect });
       navigate('/p/' + r.id);
     } catch (e) { setError(errorText(e, t, has)); setBusy(false); }
   };
 
   return (
-    <div className="mx-auto h-full max-w-3xl overflow-y-auto px-4 py-8">
-      <section className="rounded-2xl border border-line bg-card p-5">
-        <h1 className="mb-3 text-lg font-semibold">{t('new.title')}</h1>
-        <form onSubmit={(e) => { e.preventDefault(); void create(); }} className="space-y-3">
-          <textarea className={cx(inputClass, 'h-24 resize-none')} placeholder={t('new.idea')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
-          <input className={inputClass} placeholder={t('new.style')} value={style} onChange={(e) => setStyle(e.target.value)} maxLength={200} />
-          <div className="flex flex-wrap items-center gap-4 text-sm text-dim">
-            <label className="flex items-center gap-2">{t('new.seconds')}
-              <input className={cx(inputClass, 'w-24')} type="number" min={5} max={180} value={seconds} onChange={(e) => setSeconds(Number(e.target.value))} />
-            </label>
-            <div className="flex items-center gap-2">{t('new.aspect')}
-              <div className="flex rounded-full bg-soft p-0.5">
-                {config.aspects.map((a) => (
-                  <button key={a} type="button" onClick={() => setAspect(a)} className={cx('h-8 rounded-full px-3 text-xs', aspect === a ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{a}</button>
-                ))}
-              </div>
-            </div>
-            <div className="flex-1" />
-            <Button kind="primary" type="submit" disabled={busy}>{t('new.start')}</Button>
-          </div>
-          {error && <p className="text-sm text-err">{error}</p>}
-        </form>
-      </section>
+    <div className="h-full overflow-y-auto">
+      <div className="relative">
+        {/* A soft glow behind the top of the page, so that it is not flat black. */}
+        <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(60%_70%_at_50%_0%,var(--pri-s),transparent_70%)]" />
+        <div className="relative mx-auto max-w-7xl px-6 pt-12 pb-16">
+          <header className="mx-auto max-w-3xl text-center">
+            <h1 className="text-4xl font-semibold tracking-tight text-balance">{t('new.headline')}</h1>
+            <p className="mt-3 text-dim">{t('new.sub')}</p>
+            <ol className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-mute">
+              {config.steps.map((s, i) => (
+                <li key={s} className="flex items-center gap-2">
+                  {i > 0 && <ArrowRight size={12} aria-hidden />}
+                  <span className="rounded-full border border-line bg-card/60 px-2.5 py-1 text-dim">{t(('step.' + s) as Key)}</span>
+                </li>
+              ))}
+            </ol>
+          </header>
 
-      <h2 className="mt-8 mb-3 text-sm font-semibold text-dim">{t('list.title')}</h2>
-      {projects && !projects.length && <p className="text-sm text-mute">{t('list.empty')}</p>}
-      <ul className="space-y-2">
-        {projects?.map((p) => (
-          <li key={p.id}>
-            <Link to={'/p/' + p.id} className="flex items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 hover:border-pri">
-              <span className="min-w-0 flex-1 truncate font-medium">{p.title}</span>
-              <span className="text-xs text-mute">{p.aspect} · {p.seconds}s</span>
-              <span className="text-xs text-dim">{t('list.progress', { done: p.confirmed, all: p.nodes })}</span>
-            </Link>
-          </li>
-        ))}
-      </ul>
+          <form onSubmit={(e) => { e.preventDefault(); void create(); }} className="mx-auto mt-8 max-w-5xl rounded-3xl border border-line bg-card/90 p-5 shadow-2xl shadow-black/30 backdrop-blur">
+            <textarea className={cx(inputClass, 'h-28 resize-none border-transparent bg-transparent px-1 text-base focus:border-transparent')} aria-label={t('new.idea')} placeholder={t('new.idea')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
+            <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
+              <span className="inline-flex items-center gap-1 text-xs text-mute"><Sparkles size={13} aria-hidden />{t('new.try')}</span>
+              {EXAMPLES.map((k) => (
+                <button key={k} type="button" onClick={() => setIdea(t(k))} className="max-w-full truncate rounded-full bg-soft px-3 py-1.5 text-xs text-dim hover:bg-line hover:text-ink">{t(k)}</button>
+              ))}
+            </div>
+
+            <div className="mt-4 text-xs font-medium text-dim">{t('new.styleTitle')}</div>
+            <div className="mt-2 grid grid-cols-3 gap-3 lg:grid-cols-6">
+              {STYLES.map((s) => {
+                const on = picked === s.id && !style.trim();
+                return (
+                  <button key={s.id} type="button" aria-pressed={on} onClick={() => { setPicked(on ? '' : s.id); setStyle(''); }}
+                    className={cx('group relative overflow-hidden rounded-xl border text-left transition', on ? 'border-pri ring-2 ring-pri' : 'border-line hover:border-dim')}>
+                    <img src={`/styles/${s.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover transition group-hover:scale-105" />
+                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-5 pb-1.5 text-xs font-medium text-white">{t(('style.' + s.id) as Key)}</span>
+                    {on && <span className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-pri text-pri-ink"><Check size={13} aria-hidden /></span>}
+                  </button>
+                );
+              })}
+            </div>
+            <input className={cx(inputClass, 'mt-3')} aria-label={t('new.style')} placeholder={t('new.style')} value={style} onChange={(e) => setStyle(e.target.value)} maxLength={200} />
+
+            <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-dim">
+              <div className="flex items-center gap-2">{t('new.seconds')}
+                <div className="flex rounded-full bg-soft p-0.5">
+                  {LENGTHS.map((n) => (
+                    <button key={n} type="button" aria-pressed={seconds === n} onClick={() => setSeconds(n)} className={cx('h-8 rounded-full px-3 text-xs', seconds === n ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{n}</button>
+                  ))}
+                </div>
+                <input className={cx(inputClass, 'h-9 w-20 py-1')} aria-label={t('new.seconds')} type="number" min={5} max={180} value={Number.isFinite(seconds) ? seconds : ''} onChange={(e) => setSeconds(Number(e.target.value))} />
+              </div>
+              <div className="flex items-center gap-2">{t('new.aspect')}
+                <div className="flex rounded-full bg-soft p-0.5">
+                  {config.aspects.map((a) => (
+                    <button key={a} type="button" aria-pressed={aspect === a} onClick={() => setAspect(a)} className={cx('inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', aspect === a ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
+                      {SHAPE[a] && <span aria-hidden className="inline-block rounded-[2px] border-[1.5px] border-current" style={{ width: SHAPE[a][0], height: SHAPE[a][1] }} />}{a}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex-1" />
+              {credits !== null && <span className="text-xs text-mute">{t('new.about', { n: credits.toLocaleString() })}</span>}
+              <Button kind="primary" type="submit" disabled={busy} className="px-6"><Clapperboard size={16} aria-hidden />{t('new.start')}</Button>
+            </div>
+            {error && <p className="mt-3 text-sm text-err">{error}</p>}
+          </form>
+
+          <div className="mt-14 mb-4 flex items-baseline gap-3">
+            <h2 className="text-lg font-semibold">{t('list.title')}</h2>
+            {!!projects?.length && <span className="text-sm text-mute">{projects.length}</span>}
+          </div>
+          {projects && !projects.length && <p className="rounded-2xl border border-dashed border-line px-6 py-12 text-center text-sm text-mute">{t('list.empty')}</p>}
+          <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {projects?.map((p) => <li key={p.id}><ProjectCard p={p} /></li>)}
+          </ul>
+        </div>
+      </div>
     </div>
+  );
+}
+
+function ProjectCard({ p }: { p: ProjectLine }) {
+  const { t, lang } = useT();
+  const [over, setOver] = useState(false);
+  const done = p.step === null && p.nodes > 1;
+  const part = p.nodes ? Math.round((p.confirmed / p.nodes) * 100) : 0;
+  return (
+    <Link to={'/p/' + p.id} className="group block overflow-hidden rounded-2xl border border-line bg-card transition hover:-translate-y-0.5 hover:border-pri hover:shadow-xl hover:shadow-black/30">
+      <div className="relative aspect-video bg-soft" onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
+        {p.cover
+          ? <img src={p.cover} alt="" loading="lazy" className="h-full w-full object-cover" />
+          : <div className="flex h-full w-full items-center justify-center bg-[linear-gradient(135deg,var(--soft),var(--panel))] text-mute"><Clapperboard size={28} aria-hidden /></div>}
+        {/* The film plays, without sound, only while the pointer is on the card. */}
+        {over && p.film && <video src={p.film} muted autoPlay loop playsInline className="absolute inset-0 h-full w-full bg-black object-cover" />}
+        <span className={cx('absolute top-2 left-2 inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium backdrop-blur', done ? 'bg-ok/25 text-ok' : 'bg-black/55 text-white')}>
+          {done ? <><Check size={12} aria-hidden />{t('list.done')}</> : t(('step.' + (p.step ?? 'script')) as Key)}
+        </span>
+        <span className="absolute right-2 bottom-2 inline-flex h-7 items-center gap-1 rounded-full bg-black/60 px-3 text-xs font-medium text-white opacity-0 backdrop-blur transition group-hover:opacity-100">
+          {done ? <><Play size={12} aria-hidden />{t('list.play')}</> : <>{t('list.continue')}<ArrowRight size={12} aria-hidden /></>}
+        </span>
+        <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40"><div className={cx('h-full', done ? 'bg-ok' : 'bg-pri')} style={{ width: part + '%' }} /></div>
+      </div>
+      <div className="px-4 py-3">
+        <div className="truncate font-medium">{p.title}</div>
+        <div className="mt-1 flex items-center gap-2 text-xs text-mute">
+          <span>{p.aspect} · {p.seconds}s</span>
+          <span className="text-dim">{t('list.progress', { done: p.confirmed, all: p.nodes })}</span>
+          <span className="ml-auto whitespace-nowrap">{ago(p.changed_at, lang)}</span>
+        </div>
+      </div>
+    </Link>
   );
 }

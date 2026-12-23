@@ -28,7 +28,9 @@ export async function api<R = unknown>(path: string, body?: unknown, method?: 'G
 export interface Balance { balance: number; held: number; free: number }
 export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null; admin?: boolean }
 export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean }
-export interface ProjectLine { id: string; title: string; aspect: string; seconds: number; created_at: string; nodes: number; confirmed: number }
+export interface ProjectLine { id: string; title: string; aspect: string; seconds: number; created_at: string; nodes: number; confirmed: number;
+  /** When something was last made in it, the step it is at (null = all confirmed), a picture to show and a clip to play. */
+  changed_at: string; step: string | null; cover: string | null; film: string | null }
 
 export type Status = 'waiting' | 'ready' | 'queued' | 'running' | 'review' | 'confirmed' | 'failed' | 'stale';
 export interface Version { id: string; n: number; data: any; file: string | null; mime: string | null; model: string; cost: number; note: string; created_at: string; current?: boolean }
