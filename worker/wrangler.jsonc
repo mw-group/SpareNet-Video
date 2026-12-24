@@ -7,6 +7,9 @@
   // From this date on a Durable Object stays while calls are on their way, which the job queue relies on.
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Reached by its own domain only: no workers.dev address and no preview addresses.
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "directory": "../web/dist",
     "binding": "ASSETS",
@@ -14,7 +17,7 @@
     // Every request passes the Worker first, so that the password gate also covers the pages.
     "run_worker_first": true
   },
-  "d1_databases": [{ "binding": "DB", "database_name": "video-db", "database_id": "FILL_IN_AFTER_CREATING" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "video-db", "database_id": "4d306a49-4699-4d93-a58d-06dbad0993e6" }],
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "video-files" }],
   "durable_objects": { "bindings": [{ "name": "RUNNER", "class_name": "Runner" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Runner"] }],
