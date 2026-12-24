@@ -8,8 +8,13 @@ export const SIZES = ['wide', 'full', 'medium', 'close', 'detail'] as const;
 export const ANGLES = ['eye', 'low', 'high', 'top', 'shoulder'] as const;
 /** What the camera does during the take. */
 export const MOVES = ['still', 'push', 'pull', 'pan', 'follow', 'orbit', 'handheld'] as const;
-/** How the shot begins: straight after the one before, or out of black. */
-export const CUTS = ['cut', 'fade'] as const;
+/**
+ * How the shot is joined to the one before. The first five after 'cut' are made when the film is cut
+ * together; the last three are filmed: the two shots are written so that they meet.
+ */
+export const CUTS = ['cut', 'fade', 'dissolve', 'flash', 'wipe', 'slide', 'match', 'action', 'cover'] as const;
+/** Joins the final cut makes by blending the two shots over each other for a moment. */
+export const BLENDS = ['dissolve', 'flash', 'wipe', 'slide'];
 /** What the shot is in the film for. */
 export const PURPOSES = ['place', 'action', 'feeling', 'talk', 'detail', 'ending'] as const;
 
@@ -33,6 +38,21 @@ export function cameraWords(shot: Craft & { camera?: string }, moving = true): s
   return [...parts, ...(free ? [free] : [])].join(', ');
 }
 
+/** What a video model is told about the ends of a shot when it is joined to its neighbours by the way it is filmed. */
+const JOIN_IN: Record<string, string> = {
+  match: 'The first moment repeats the shape and position on screen of what the shot before ended on, so the two pictures seem to turn into each other.',
+  action: 'The shot begins in the middle of a movement that is already under way, continuing it without a pause.',
+  cover: 'The shot begins with the lens fully covered by something dark and close, which moves away at once and reveals the scene.',
+};
+const JOIN_OUT: Record<string, string> = {
+  match: 'The last moment holds on one clear shape in the middle of the frame.',
+  action: 'The shot ends while a movement is still going on, before it is finished.',
+  cover: 'At the very end something passes close in front of the lens and covers the whole frame.',
+};
+export function joinWords(shot: Craft, next?: Craft): string {
+  return [JOIN_IN[shot.cut ?? ''], JOIN_OUT[next?.cut ?? '']].filter(Boolean).join(' ');
+}
+
 /** True when every craft field that is filled in holds one of its allowed values. */
 export function craftOk(shot: Craft): boolean {
   return CRAFT_FIELDS.every((f) => shot[f] === undefined || shot[f] === '' || (CRAFT[f] as readonly string[]).includes(shot[f]!)) && (shot.why === undefined || typeof shot.why === 'string');
@@ -43,7 +63,10 @@ export const HANDBOOK = `Directing. You are also the director: plan every shot t
 - "size" is how much the frame holds: "wide" (the whole place, small figures), "full" (figures head to toe), "medium" (waist up), "close" (a face), "detail" (one object, a hand, an eye).
 - "angle": "eye" (level, neutral), "low" (looking up: makes the subject strong or tall), "high" (looking down: makes it small or lonely), "top" (straight down), "shoulder" (past one figure at another, for talk).
 - "move": "still", "push" (slowly in: attention, feeling grows), "pull" (slowly back: reveal, ending), "pan" (across the place), "follow" (with a moving figure), "orbit" (around the subject), "handheld" (unrest).
-- "cut" is how the shot begins: "cut" straight after the one before, or "fade" out of black. Use "fade" only for the first shot or a real jump in time or place.
+- "cut" is how the shot is joined to the one before. Most shots use "cut" (straight on). The others are for moments that earn them, at most one or two in a short film:
+  "fade" (up out of black: the first shot, or a real jump in time or place), "dissolve" (one picture melts into the next: time passing, a memory, a gentle change), "flash" (through white: a memory, a dream, a shock), "wipe" (the new picture pushes across: light, playful, meanwhile elsewhere), "slide" (the old picture is pushed out by the new: a change of place with energy),
+  "match" (the new shot opens on a shape or position that repeats what the last one ended on), "action" (a movement begun in one shot is finished in the next), "cover" (something passes the lens and hides the picture; the next shot is revealed as it clears).
+  For "match", "action" and "cover" both shots must be written for it: say in "picture" of the shot before what it ends on, and in "picture" of this shot what it opens on.
 - "purpose" is the one job the shot does: "place" (show where we are), "action" (something is done), "feeling" (what someone feels), "talk" (people speak), "detail" (point at one thing that matters), "ending" (close the film).
 - "why" is one short sentence for the film's maker, who is not a film person, saying why the shot is framed this way. Write it in the language of the idea, plainly, without trade words.
 Rules of the trade to keep:

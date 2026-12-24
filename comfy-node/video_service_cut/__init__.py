@@ -1,6 +1,6 @@
 """The final cut of the video service, made with ffmpeg on the machine that runs ComfyUI.
 
-One node, "VideoServiceCut". It takes a plan (which uploaded clips, in which order, which of them fade,
+One node, "VideoServiceCut". It takes a plan (which uploaded clips, in which order, how each is joined to the one before,
 which music) and writes one film into ComfyUI's output folder. It runs ffmpeg with a fixed set of
 arguments built here: nothing in the plan is ever passed on as a command or as a filter, and a file is
 only read when it is one this service uploaded into the input folder.
@@ -17,6 +17,9 @@ import uuid
 
 # Seconds a fade into or out of black takes.
 FADE = 0.4
+# Seconds two shots lie over each other in a blend, and what each blend is called by ffmpeg's xfade.
+BLEND = 0.5
+BLENDS = {"dissolve": "fade", "flash": "fadewhite", "wipe": "wipeleft", "slide": "slideleft"}
 # How far the music lies below the voices (a plain factor, as ffmpeg's volume filter takes it).
 MUSIC_VOLUME = 0.25
 # Only files this service uploaded are read: "service-<uuid>.<ext>" directly in the input folder.
@@ -44,7 +47,7 @@ def _even(n, low, high):
 def cut(plan, input_dir, output_dir, ffmpeg="ffmpeg", ffprobe="ffprobe", keep=False):
     """Joins the plan's clips into one film and returns (file name inside output_dir, seconds).
 
-    plan = {"cuts": [{"file": "service-….mp4", "fade": bool}, …], "music": "service-….mp3" or None,
+    plan = {"cuts": [{"file": "service-….mp4", "fade": bool, "how": "dissolve" | "flash" | "wipe" | "slide" (optional)}, …], "music": "service-….mp3" or None,
             "width": 832, "height": 480}
     """
     cuts = plan.get("cuts")
@@ -68,7 +71,10 @@ def cut(plan, input_dir, output_dir, ffmpeg="ffmpeg", ffprobe="ffprobe", keep=Fa
         if "video" not in streams:
             raise PlanError("a clip has no picture")
         seconds = float(_run(ffprobe, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]).strip() or 0)
-        clips.append({"path": path, "sound": "audio" in streams, "seconds": seconds, "fade": bool(one.get("fade"))})
+        # Whole frames only, so that the lengths added up here are the lengths ffmpeg makes.
+        seconds = max(1, round(seconds * 24)) / 24
+        how = one.get("how")
+        clips.append({"path": path, "sound": "audio" in streams, "seconds": seconds, "fade": bool(one.get("fade")), "how": how if isinstance(how, str) else ""})
     music = path_of(plan["music"]) if plan.get("music") else None
 
     args = ["-v", "error", "-y"]
@@ -82,23 +88,40 @@ def cut(plan, input_dir, output_dir, ffmpeg="ffmpeg", ffprobe="ffprobe", keep=Fa
         into = c["fade"] and i > 0
         out_of = i + 1 < len(clips) and clips[i + 1]["fade"] and c["seconds"] > FADE * 2
         start = "%.3f" % (c["seconds"] - FADE)
+        # Every clip is brought to one size, one frame rate and exactly its own length, so that sound and
+        # picture stay in step however the clips are joined.
         picture = "scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p" % (width, height, width, height)
+        picture += ",tpad=stop_mode=clone:stop_duration=1,trim=duration=%.3f,setpts=PTS-STARTPTS,settb=AVTB" % c["seconds"]
         if into:
             picture += ",fade=t=in:st=0:d=%s" % FADE
         if out_of:
             picture += ",fade=t=out:st=%s:d=%s" % (start, FADE)
         parts.append("[%d:v]%s[v%d]" % (i, picture, i))
         if c["sound"]:
-            sound = "aresample=48000,aformat=channel_layouts=stereo"
+            sound = "aresample=48000,aformat=channel_layouts=stereo,apad,atrim=duration=%.3f,asetpts=PTS-STARTPTS" % c["seconds"]
             if into:
                 sound += ",afade=t=in:st=0:d=%s" % FADE
             if out_of:
                 sound += ",afade=t=out:st=%s:d=%s" % (start, FADE)
             parts.append("[%d:a]%s[a%d]" % (i, sound, i))
         else:
-            # A silent clip gets silence of its own length, so that sound and picture stay in step after the join.
+            # A silent clip gets silence of its own length.
             parts.append("anullsrc=r=48000:cl=stereo,atrim=0:%.3f[a%d]" % (c["seconds"], i))
-    parts.append("".join("[v%d][a%d]" % (i, i) for i in range(len(clips))) + "concat=n=%d:v=1:a=1[v][voice]" % len(clips))
+    # The clips are joined one after another. A blend lays the start of a clip over the end of the film so
+    # far for a moment (the film gets that much shorter); every other join is end to start.
+    picture, sound, length = "v0", "a0", clips[0]["seconds"]
+    for i in range(1, len(clips)):
+        c = clips[i]
+        over = min(BLEND, clips[i - 1]["seconds"] / 2, c["seconds"] / 2)
+        if c["how"] in BLENDS and over >= 0.1:
+            parts.append("[%s][v%d]xfade=transition=%s:duration=%.3f:offset=%.3f,settb=AVTB[xv%d]" % (picture, i, BLENDS[c["how"]], over, length - over, i))
+            parts.append("[%s][a%d]acrossfade=d=%.3f[xa%d]" % (sound, i, over, i))
+            length += c["seconds"] - over
+        else:
+            parts.append("[%s][%s][v%d][a%d]concat=n=2:v=1:a=1[cv%d][xa%d];[cv%d]settb=AVTB[xv%d]" % (picture, sound, i, i, i, i, i, i))
+            length += c["seconds"]
+        picture, sound = "xv%d" % i, "xa%d" % i
+    parts.append("[%s]null[v];[%s]anull[voice]" % (picture, sound))
     if music:
         parts.append("[%d:a]aresample=48000,volume=%s[bed];[voice][bed]amix=inputs=2:duration=first:dropout_transition=0[a]" % (len(clips), MUSIC_VOLUME))
 

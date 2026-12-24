@@ -73,8 +73,8 @@ export function composeGraph(clips: { name: string; fade?: boolean }[], music: s
 }
 
 /** The request to this service's own node: the whole plan as one piece of text. */
-export function ffmpegGraph(clips: { name: string; fade?: boolean }[], music: string | null, size: { width: number; height: number }): Graph {
-  return { save: { class_type: 'VideoServiceCut', inputs: { plan: JSON.stringify({ cuts: clips.map((c) => ({ file: c.name, fade: !!c.fade })), music, ...size }) } } };
+export function ffmpegGraph(clips: { name: string; fade?: boolean; how?: string }[], music: string | null, size: { width: number; height: number }): Graph {
+  return { save: { class_type: 'VideoServiceCut', inputs: { plan: JSON.stringify({ cuts: clips.map((c) => ({ file: c.name, fade: !!c.fade, ...(c.how ? { how: c.how } : {}) })), music, ...size }) } } };
 }
 
 const EXT: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
@@ -91,13 +91,13 @@ export function comfyCompose(options: ComfyComposeOptions): Adapter {
     price: () => 0,
 
     async submit(ask: Ask) {
-      const input = ask.input as { cuts: { shot: string; seconds: number; file: string | null; fade?: boolean }[]; music: string | null };
-      const clips: { name: string; fade?: boolean }[] = [];
+      const input = ask.input as { cuts: { shot: string; seconds: number; file: string | null; fade?: boolean; how?: string }[]; music: string | null };
+      const clips: { name: string; fade?: boolean; how?: string }[] = [];
       for (const [i, cut] of input.cuts.entries()) {
         const got = cut.file ? await options.load(cut.file) : null;
         if (!got || !got.mime.startsWith('video/')) throw new Error(`shot ${cut.shot} has no clip to join`);
         // The first shot never fades: there is nothing before it to part from.
-        clips.push({ name: await comfyUpload(base, go, got.bytes, got.mime, EXT[got.mime] ?? 'mp4'), fade: !!cut.fade && i > 0 });
+        clips.push({ name: await comfyUpload(base, go, got.bytes, got.mime, EXT[got.mime] ?? 'mp4'), fade: !!cut.fade && i > 0, ...(cut.how && i > 0 ? { how: cut.how } : {}) });
       }
       // Music is laid under the film only when it is real sound; a stand-in picture is not.
       const sound = input.music ? await options.load(input.music) : null;

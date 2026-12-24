@@ -1273,3 +1273,21 @@ test('paying with Stripe adds to the balance once, and a refund there takes it b
   assert.equal((await old.call('GET', '/api/me')).data.balance.balance, 1_500_000);
   assert.equal((await old.db.get<{ value: string }>(`select value from video_settings where key = 'price.board'`))?.value, '60000');
 });
+
+test('a join made in the cut goes into the plan of the film, and a filmed join into the words for both shots', async () => {
+  const { joinWords } = await import('./craft.ts');
+  const { ffmpegGraph } = await import('./comfy-compose.ts');
+  const plan = JSON.parse(String(ffmpegGraph([{ name: 'a.mp4' }, { name: 'b.mp4', how: 'dissolve' }, { name: 'c.mp4', fade: true }], null, { width: 832, height: 480 }).save!.inputs.plan));
+  assert.deepEqual(plan.cuts, [{ file: 'a.mp4', fade: false }, { file: 'b.mp4', fade: false, how: 'dissolve' }, { file: 'c.mp4', fade: true }]);
+  assert.equal(joinWords({ cut: 'cut' }, { cut: 'dissolve' }), '');
+  assert.match(joinWords({ cut: 'cover' }, { cut: 'cut' }), /^The shot begins with the lens fully covered/);
+  assert.match(joinWords({ cut: 'cut' }, { cut: 'cover' }), /^At the very end something passes/);
+  const script: Script = { ...SCRIPT, shots: [{ ...SCRIPT.shots[0]!, id: 'k1' }, { ...SCRIPT.shots[0]!, id: 'k2', cut: 'wipe' }, { ...SCRIPT.shots[0]!, id: 'k3', cut: 'action' }] } as Script;
+  assert.equal(checkScript(script), null);
+  const limits = { refs: 4, seconds: 10 };
+  const project = { style: '', aspect: '16:9' } as never;
+  const final = buildAsk('final', 'final', project, script, new Map(), limits);
+  assert.deepEqual((final.input as any).cuts.map((c: any) => c.how ?? ''), ['', 'wipe', '']);
+  assert.match(buildAsk('shot:k2:video', 'shot', project, script, new Map(), limits).prompt, /ends while a movement is still going on/);
+  assert.match(buildAsk('shot:k3:video', 'shot', project, script, new Map(), limits).prompt, /begins in the middle of a movement/);
+});
