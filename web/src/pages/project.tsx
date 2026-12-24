@@ -7,7 +7,7 @@ import { ApiError, PICTURE_KINDS, api, money, type Finding, type Message, type N
 import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Link } from '../router';
-import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
+import { Button, Leaving, Modal, Pill, cx, inputClass, type Tone } from '../ui';
 import { Canvas } from './canvas';
 import { CopyModal } from './copy';
 import { AfterFilm, FilmAdvice, GuideSwitch, ShotCoach, StepGuide } from './coach';
@@ -104,11 +104,11 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
         {mode === 'canvas' ? (
           <div className="relative min-h-0 flex-1">
             <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} edit={() => setEditing(true)} />
-            {pickedNode && (
-              <div className="side-in absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
+            {pickedNode && <Leaving>{(leave) => (
+              <div ref={leave} className="side-in absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
                 <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} advice={view.advice} retake={retake} />
               </div>
-            )}
+            )}</Leaving>}
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">

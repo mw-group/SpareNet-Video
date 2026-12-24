@@ -93,6 +93,15 @@ body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-
 .side-in { animation: side-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
 .sheet-in { animation: sheet-in 0.18s ease-out; }
 .box-in { animation: box-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* Leaving: the same moves backwards, a little quicker. They are put on a lifeless copy (useLeave in ui.tsx). */
+@keyframes sheet-out { to { opacity: 0; } }
+@keyframes box-out { to { opacity: 0; transform: translateY(6px) scale(0.97); } }
+@keyframes pop-out { to { opacity: 0; transform: scale(0.96); } }
+@keyframes side-out { to { opacity: 0; transform: translateX(12px); } }
+.sheet-out { animation: sheet-out 0.16s ease-in forwards; }
+.box-out { animation: box-out 0.16s ease-in forwards; }
+.pop-out { animation: pop-out 0.1s ease-in forwards; transform-origin: top left; }
+.side-out { animation: side-out 0.14s ease-in forwards; }
 @media (prefers-reduced-motion: reduce) { .sheet-in, .box-in, .page-in, .fade-in, .pop-in, .side-in { animation: none; } }
 
 /* A grid of picture cards that shows two rows and scrolls for the rest. The height follows the width of the

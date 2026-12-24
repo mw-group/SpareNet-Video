@@ -10,7 +10,7 @@ import { LANGS, setLang, useT } from './i18n';
 import { LangMenu } from './lang-menu';
 import { setGuide, useGuide } from './pages/coach';
 import { Link } from './router';
-import { Button, Modal, cx, inputClass } from './ui';
+import { Button, Leaving, Modal, cx, inputClass } from './ui';
 
 type User = NonNullable<Me['user']>;
 
@@ -56,8 +56,8 @@ export function Account({ me, config, small, reload }: { me: Me; config: Config;
           </span>
         )}
       </button>
-      {open && (
-        <div role="menu" className="pop-in absolute bottom-full left-0 z-50 mb-2 w-60 origin-bottom-left rounded-xl border border-line bg-card p-1 shadow-2xl">
+      {open && <Leaving>{(leave) => (
+        <div ref={leave} role="menu" className="pop-in absolute bottom-full left-0 z-50 mb-2 w-60 origin-bottom-left rounded-xl border border-line bg-card p-1 shadow-2xl">
           <div className="flex items-center gap-3 px-3 py-2.5">
             <Face user={user} size={38} />
             <div className="min-w-0"><div className="truncate text-sm font-medium">{user.name}</div><div className="truncate text-xs text-mute">{user.email}</div></div>
@@ -71,7 +71,7 @@ export function Account({ me, config, small, reload }: { me: Me; config: Config;
           <div className="my-1 border-t border-line" />
           <button type="button" role="menuitem" className={row} onClick={() => void api('/session', undefined, 'DELETE').then(reload)}><LogOut size={16} />{t('app.signOut')}</button>
         </div>
-      )}
+      )}</Leaving>}
       {tab && <AccountWindow user={user} config={config} tab={tab} setTab={setTab} close={() => setTab(null)} reload={reload} />}
     </div>
   );

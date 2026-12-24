@@ -10,7 +10,7 @@ import { Link, navigate } from '../router';
 import { STYLES, STYLE_GROUPS, type StyleGroup } from '../styles';
 import { FILM_TECHNIQUES } from '../techniques';
 import { TEMPLATES } from '../templates';
-import { Button, cx, inputClass } from '../ui';
+import { Button, Leaving, cx, inputClass } from '../ui';
 import { BriefModal, GuideSwitch, useGuide } from './coach';
 import { CopyModal } from './copy';
 import { taken, useWorks } from './works';
@@ -270,11 +270,11 @@ function ProjectCard({ p }: { p: ProjectLine }) {
   }, [menu]);
   return (
     <>
-    {menu && (
-      <div role="menu" className="pop-in fixed z-50 min-w-36 rounded-xl border border-line bg-card p-1 text-sm shadow-2xl" style={{ left: menu.x, top: menu.y }}>
+    {menu && <Leaving>{(leave) => (
+      <div ref={leave} role="menu" className="pop-in fixed z-50 min-w-36 rounded-xl border border-line bg-card p-1 text-sm shadow-2xl" style={{ left: menu.x, top: menu.y }}>
         <button type="button" role="menuitem" onClick={() => setCopying(true)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-soft"><Copy size={14} aria-hidden />{t('copy.title')}</button>
       </div>
-    )}
+    )}</Leaving>}
     {copying && <CopyModal id={p.id} title={p.title} close={() => setCopying(false)} />}
     <div onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
     <Link to={'/p/' + p.id} className="group block overflow-hidden rounded-2xl border border-line bg-card transition hover:-translate-y-0.5 hover:border-pri hover:shadow-xl hover:shadow-black/30">

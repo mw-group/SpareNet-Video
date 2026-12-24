@@ -1,7 +1,7 @@
 // Shared interface parts. No browser-native confirm or alert is used anywhere.
 
 import { X } from 'lucide-react';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -42,6 +42,56 @@ export function Pill({ tone = 'neutral', children }: { tone?: Tone; children: Re
 
 export const inputClass = 'w-full rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink placeholder:text-mute outline-none focus:border-pri';
 
+/** What each way of coming in turns into when the thing goes away; the other entrances are simply dropped. */
+const LEAVE: Record<string, string> = { 'sheet-in': 'sheet-out', 'box-in': 'box-out', 'pop-in': 'pop-out', 'side-in': 'side-out' };
+const ENTER = [...Object.keys(LEAVE), 'fade-in', 'page-in'];
+
+/**
+ * Lets a window, menu or panel leave with a short animation however it was closed. Put the returned ref on
+ * its outer element. When that element is taken out of the page, a lifeless copy takes its place for the
+ * length of the animation and then goes too. Nothing is shown when the surrounding page went with it, or
+ * when the person asked for less motion.
+ */
+export function useLeave<T extends HTMLElement>(own?: RefObject<T | null>) {
+  const mine = useRef<T>(null);
+  const ref = own ?? mine;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    return () => {
+      const parent = el.parentNode, next = el.nextSibling;
+      if (!parent || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const all = (root: Element) => [root, ...root.querySelectorAll('*')];
+      const live = all(el);
+      const scrolled = live.map((e) => e.scrollTop);
+      const typed = live.map((e) => (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement ? e.value : null));
+      // Decided a moment later: an element still in the page was not really closed (React's development double run).
+      queueMicrotask(() => {
+        if (el.isConnected || !parent.isConnected) return;
+        const ghost = el.cloneNode(true) as HTMLElement;
+        const copy = all(ghost);
+        copy.forEach((e, i) => {
+          for (const name of ENTER) if (e.classList.contains(name)) { e.classList.remove(name); if (LEAVE[name]) e.classList.add(LEAVE[name]!); }
+          if (e instanceof HTMLMediaElement) { e.removeAttribute('autoplay'); e.muted = true; e.preload = 'none'; }
+          if (typed[i] !== null && typed[i] !== undefined) (e as HTMLInputElement).value = typed[i]!;
+        });
+        ghost.setAttribute('aria-hidden', 'true');
+        ghost.inert = true;
+        ghost.style.pointerEvents = 'none';
+        parent.insertBefore(ghost, next && next.parentNode === parent ? next : null);
+        copy.forEach((e, i) => { if (scrolled[i]) e.scrollTop = scrolled[i]!; });
+        setTimeout(() => ghost.remove(), 170);
+      });
+    };
+  }, []);
+  return ref;
+}
+
+/** For something shown only now and then inside a larger part: gives its outer element the ref of useLeave. */
+export function Leaving<T extends HTMLElement = HTMLDivElement>({ children }: { children: (ref: RefObject<T | null>) => ReactNode }) {
+  return <>{children(useLeave<T>())}</>;
+}
+
 /** `sticky` is for windows with a lot typed into them: only the close button shuts those, not Escape or a click beside them. */
 export function Modal({ title, close, closeLabel, children, wide, sticky }: { title: string; close: () => void; closeLabel: string; children: ReactNode; wide?: boolean; sticky?: boolean }) {
   useEffect(() => {
@@ -49,8 +99,9 @@ export function Modal({ title, close, closeLabel, children, wide, sticky }: { ti
     window.addEventListener('keydown', on);
     return () => window.removeEventListener('keydown', on);
   }, [close, sticky]);
+  const leave = useLeave<HTMLDivElement>();
   return createPortal(
-    <div className="sheet-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !sticky) close(); }}>
+    <div ref={leave} className="sheet-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !sticky) close(); }}>
       <div role="dialog" aria-modal="true" aria-label={title} className={cx('box-in flex max-h-[85vh] w-full flex-col rounded-2xl border border-line bg-card', wide ? 'max-w-4xl' : 'max-w-2xl')}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3">
           <h2 className="text-base font-semibold">{title}</h2>

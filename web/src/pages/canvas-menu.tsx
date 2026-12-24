@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom';
 import { ApiError, PICTURE_KINDS, api, type Node } from '../api';
 import { useT, type Key, type T } from '../i18n';
 import { errorText } from '../main';
-import { Button, Modal, cx, inputClass } from '../ui';
+import { Button, Modal, cx, inputClass, useLeave } from '../ui';
 
 export interface ScriptData {
   title?: string;
@@ -24,6 +24,7 @@ export interface Entry { label: string; hint?: string; icon?: ReactNode; danger?
 /** A menu at the pointer. `null` in the list draws a dividing line. Closes on a choice, a click elsewhere or Escape. */
 export function Menu({ x, y, entries, close }: { x: number; y: number; entries: (Entry | null)[]; close: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  useLeave(box);
   const [at, setAt] = useState({ x, y });
   // Kept inside the window: a menu opened near the right or bottom edge moves in.
   useLayoutEffect(() => {
