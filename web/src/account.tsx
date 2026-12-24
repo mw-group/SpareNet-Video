@@ -3,7 +3,7 @@
 // in one window with two tabs. The name and the face are this service's own and are kept by the server;
 // the settings are kept on this device.
 
-import { Camera, Coins, LogOut, RefreshCw, RotateCcw, Settings, ShieldCheck, UserRound } from 'lucide-react';
+import { Camera, Coins, LogOut, RefreshCw, RotateCcw, Settings, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Avatar, { genConfig, type AvatarFullConfig } from 'react-nice-avatar';
 import { api, money, type Config, type Me } from './api';
@@ -57,7 +57,7 @@ export function Account({ me, config, small, reload }: { me: Me; config: Config;
         {!small && (
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{user.name}</span>
-            {me.balance && <span className="block truncate text-xs text-dim tabular-nums">{money(me.balance.free)}</span>}
+            {me.level ? <span className="block truncate text-xs text-dim">{t(('admin.level.' + me.level) as Key)}</span> : me.balance && <span className="block truncate text-xs text-dim tabular-nums">{money(me.balance.free)}</span>}
           </span>
         )}
       </button>
@@ -69,10 +69,9 @@ export function Account({ me, config, small, reload }: { me: Me; config: Config;
           </div>
           <div className="my-1 border-t border-line" />
           <button type="button" role="menuitem" className={row} onClick={() => show('profile')}><UserRound size={16} />{t('acct.profile')}</button>
-          <button type="button" role="menuitem" className={row} onClick={() => show('settings')}><Settings size={16} />{t('acct.settings')}</button>
-          <Link to="/credits" className={row} onClick={() => setOpen(false)}><Coins size={16} /><span className="flex-1">{t('acct.balance')}</span>{me.balance && <span className="text-xs text-ink tabular-nums">{money(me.balance.free)}</span>}</Link>
+          {!me.level && <button type="button" role="menuitem" className={row} onClick={() => show('settings')}><Settings size={16} />{t('acct.settings')}</button>}
+          {!me.level && <Link to="/credits" className={row} onClick={() => setOpen(false)}><Coins size={16} /><span className="flex-1">{t('acct.balance')}</span>{me.balance && <span className="text-xs text-ink tabular-nums">{money(me.balance.free)}</span>}</Link>}
           <LangMenu up label />
-          {me.admin && <Link to="/admin" className={row} onClick={() => setOpen(false)}><ShieldCheck size={16} />{t('app.admin')}</Link>}
           <div className="my-1 border-t border-line" />
           <button type="button" role="menuitem" className={row} onClick={() => void api('/session', undefined, 'DELETE').then(reload)}><LogOut size={16} />{t('app.signOut')}</button>
         </div>

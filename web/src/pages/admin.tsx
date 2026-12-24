@@ -5,11 +5,11 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { DOLLAR, api, money, type ProjectView, type Work as ShownWork } from '../api';
 import { useT, type Key, type T } from '../i18n';
 import { errorText } from '../main';
-import { Link, match, usePath } from '../router';
+import { Link, match, useLocationKey, usePath } from '../router';
 import { Button, Pill, cx, inputClass, type Tone } from '../ui';
 import { Picture, ScriptText, TONE } from './project';
 
-const TABS = ['overview', 'users', 'work', 'works', 'settings', 'spend'] as const;
+const TABS = ['overview', 'users', 'work', 'works', 'settings', 'spend', 'admins', 'log'] as const;
 const usd = (micro: number) => (micro / 1_000_000).toFixed(micro < 10_000_000 ? 3 : 2);
 /** The name of a kind of node without the place for a title. */
 const bare = (name: string) => name.replace(/^[\s・·]+|[\s・·]+$/g, '');
@@ -127,7 +127,7 @@ function Users() {
 }
 
 interface LedgerLine { id: number; kind: string; amount: number; held: number; note: string; created_at: string; node_kind: string | null; node_title: string | null; project: string | null }
-function User({ id }: { id: string }) {
+function User({ id, pays }: { id: string; pays: boolean }) {
   const { t, has } = useT();
   const { data, error, again } = useLoad<{ user: UserLine; balance: { balance: number; held: number; free: number }; ledger: LedgerLine[] }>('users/' + encodeURIComponent(id));
   const [amount, setAmount] = useState('');
@@ -148,6 +148,7 @@ function User({ id }: { id: string }) {
         <Tile label={t('admin.held')} value={money(data.balance.held)} />
         <Tile label={t('admin.free')} value={money(data.balance.free)} />
       </div>
+      {pays && <>
       <H>{t('admin.adjust')}</H>
       <form onSubmit={(e) => { e.preventDefault(); void apply(); }} className="flex flex-wrap items-center gap-2">
         <input className={cx(inputClass, 'w-56')} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={t('admin.amount')} aria-label={t('admin.amount')} />
@@ -155,6 +156,7 @@ function User({ id }: { id: string }) {
         <Button kind="primary" type="submit" disabled={!Number(amount) || note.trim().length < 2}>{t('admin.apply')}</Button>
         {problem && <span className="text-sm text-err">{problem}</span>}
       </form>
+      </>}
       <H>{t('admin.ledger')}</H>
       <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.what'), t('admin.change'), t('admin.heldChange'), '']}
         rows={data.ledger.map((l) => [
@@ -302,30 +304,80 @@ function Spend() {
   );
 }
 
-export function AdminPage() {
+interface StaffLine { email: string; level: 'ops' | 'finance'; added_by: string; added_at: string }
+/** The people who run the service. The highest level comes from the configuration; the others are named here. */
+function Admins() {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<{ supers: string[]; others: StaffLine[]; ips: string[] }>('admins');
+  const [email, setEmail] = useState('');
+  const [level, setLevel] = useState<'ops' | 'finance'>('ops');
+  const [problem, setProblem] = useState('');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const send = async (body: unknown) => {
+    setProblem('');
+    try { await api('/admin/admins', body); setEmail(''); again(); } catch (e) { setProblem(errorText(e, t, has)); }
+  };
+  return (
+    <>
+      <H>{t('admin.admins')}</H>
+      <p className="mb-3 text-xs text-mute">{t('admin.levelsHint')}</p>
+      <Table empty={t('admin.none')} head={[t('admin.email'), t('admin.level'), t('admin.addedBy'), t('admin.when'), '']}
+        rows={[
+          ...data.supers.map((e) => [e, t('admin.level.super'), t('admin.fromConfig'), '', '']),
+          ...data.others.map((o) => [o.email, t(('admin.level.' + o.level) as Key), o.added_by, when(o.added_at), <Button key="r" size="sm" onClick={() => void send({ email: o.email, remove: true })}>{t('admin.remove')}</Button>]),
+        ]} />
+      <form className="mt-4 flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); void send({ email, level }); }}>
+        <input className={cx(inputClass, 'w-72')} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('admin.email')} aria-label={t('admin.email')} />
+        <select className={cx(inputClass, 'w-44')} value={level} onChange={(e) => setLevel(e.target.value as 'ops' | 'finance')} aria-label={t('admin.level')}>
+          <option value="ops">{t('admin.level.ops')}</option>
+          <option value="finance">{t('admin.level.finance')}</option>
+        </select>
+        <Button kind="primary" type="submit" disabled={!email.includes('@')}>{t('admin.add')}</Button>
+        {problem && <span className="text-sm text-err">{problem}</span>}
+      </form>
+      <H>{t('admin.ips')}</H>
+      <p className="text-sm">{data.ips.length ? data.ips.join(', ') : <span className="text-err">{t('admin.noIps')}</span>}</p>
+      <p className="mt-1 text-xs text-mute">{t('admin.ipsHint')}</p>
+    </>
+  );
+}
+
+function Log() {
   const { t } = useT();
+  const { data, error } = useLoad<{ rows: { id: number; at: string; email: string; level: string; action: string; detail: string }[] }>('log');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  return (
+    <>
+      <H>{t('admin.log')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.email'), t('admin.level'), t('admin.what'), t('admin.detail')]}
+        rows={data.rows.map((r) => [when(r.at), r.email, t(('admin.level.' + r.level) as Key), r.action, <span key="d" className="break-all text-xs text-dim">{r.detail}</span>])} />
+    </>
+  );
+}
+
+export function AdminPage({ level, sees }: { level: 'super' | 'ops' | 'finance'; sees: string[] }) {
   const path = usePath();
+  const place = useLocationKey();
   const user = match('/admin/users/:id', path);
   const project = match('/admin/projects/:id', path);
-  const [tab, setTab] = useState<(typeof TABS)[number]>(() => {
-    const asked = new URLSearchParams(location.search).get('tab');
-    return (TABS as readonly string[]).includes(asked ?? '') ? (asked as (typeof TABS)[number]) : 'overview';
-  });
+  // The part shown comes from the address, which the menu on the left sets.
+  const asked = new URLSearchParams(place.split('?')[1] ?? '').get('tab') ?? 'overview';
+  const tab = (TABS as readonly string[]).includes(asked) ? asked : 'overview';
+  const can = (...needs: string[]) => needs.every((n) => sees.includes(n));
   return (
     <div className="h-full overflow-y-auto">
       <div className="mx-auto max-w-6xl px-6 py-6">
-        {user ? <User id={user.id} /> : project ? <Project id={project.id} /> : (
-          <>
-            <div className="mb-6 flex flex-wrap gap-1 rounded-full bg-soft p-0.5 w-fit">
-              {TABS.map((x) => <button key={x} type="button" onClick={() => { setTab(x); history.replaceState(null, '', '/admin?tab=' + x); }} className={cx('h-9 rounded-full px-4 text-sm', tab === x ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{t(('admin.' + x) as Key)}</button>)}
-            </div>
+        {user ? <User id={user.id} pays={level !== 'ops'} /> : project && can('projects') ? <Project id={project.id} /> : (
+          <div key={tab} className="fade-in">
             {tab === 'overview' && <Overview />}
             {tab === 'users' && <Users />}
-            {tab === 'work' && <Work />}
-            {tab === 'works' && <Works />}
-            {tab === 'settings' && <SettingsTab />}
-            {tab === 'spend' && <Spend />}
-          </>
+            {tab === 'work' && can('jobs', 'projects') && <Work />}
+            {tab === 'works' && can('works') && <Works />}
+            {tab === 'settings' && can('settings') && <SettingsTab />}
+            {tab === 'spend' && can('spend') && <Spend />}
+            {tab === 'admins' && can('admins') && <Admins />}
+            {tab === 'log' && can('log') && <Log />}
+          </div>
         )}
       </div>
     </div>

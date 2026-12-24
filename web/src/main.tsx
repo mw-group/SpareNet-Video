@@ -1,4 +1,4 @@
-import { Clapperboard, Coins, FolderOpen, Images, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
+import { Clapperboard, Coins, Film, FolderOpen, Images, LayoutDashboard, LayoutTemplate, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Receipt, ScrollText, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
@@ -132,6 +132,8 @@ function App() {
   const [config, setConfig] = useState<Config | null>(null);
   // Signing in happens in a box over the page for visitors, not on a page of its own.
   const [signing, setSigning] = useState(false);
+  // An admin account was used away from the office: said once, on top of the page.
+  const [refused, setRefused] = useState(false);
   const load = useCallback(() => { void api<Me>('/me').then(setMe, () => setMe({ user: null, balance: null })); }, []);
   useEffect(() => {
     // Coming back from Google, LINE or a confirmation mail, the account system leaves its token after the "#".
@@ -139,7 +141,7 @@ function App() {
     const back = new URLSearchParams(location.hash.slice(1));
     const token = back.get('access_token');
     if (token || back.has('error')) history.replaceState(null, '', location.pathname + location.search);
-    const enter = token ? api('/session', { token }).then(() => navigate('/new'), () => navigate('/signin')) : Promise.resolve();
+    const enter = token ? api('/session', { token }).then(() => navigate('/new'), (e) => { if (e instanceof ApiError && e.code === 'admin_place') setRefused(true); navigate('/signin'); }) : Promise.resolve();
     void enter.then(load);
     void api<Config>('/config').then(setConfig);
   }, [load]);
@@ -148,13 +150,16 @@ function App() {
   const project = match('/p/:id', path);
   const langs = <LangMenu />;
   // The front page is the site's first address for everyone; signed in, it leads on to the workspace.
-  if (path === '/' && me.user) return <Landing name={t('app.name')} langs={langs} signed enter={() => navigate('/new')} />;
+  if (path === '/' && me.user) return <Landing name={t('app.name')} langs={langs} signed enter={() => navigate(me.level ? '/admin' : '/new')} />;
+  // The people who run the service have no workspace: wherever they land, they are taken to the admin pages.
+  if (me.user && me.level && !path.startsWith('/admin')) { queueMicrotask(() => navigate('/admin')); return null; }
   if (!me.user) {
     // A visitor gets the page that explains the service. /signin is the same page with the box open.
     const open = signing || path === '/signin';
     const close = () => { setSigning(false); if (path === '/signin') navigate('/'); };
     return (
       <>
+        {(refused || me.away) && <p role="alert" className="fixed inset-x-0 top-0 z-[60] bg-err px-4 py-2 text-center text-sm text-white">{t('err.admin_place')}</p>}
         <Landing name={t('app.name')} langs={langs} enter={() => setSigning(true)} />
         {open && (
           <Modal title={t('app.signIn')} close={close} closeLabel={t('node.close')}>
@@ -171,7 +176,7 @@ function App() {
       <main className="min-h-0 min-w-0 flex-1">
         {/* One wrapper per place, so that arriving somewhere plays the small arrival animation. */}
         <div key={project ? 'p:' + project.id : path.startsWith('/admin') ? 'admin' : path} className={cx('h-full', project ? 'fade-in' : 'page-in')}>
-        {me.admin && path.startsWith('/admin') ? <AdminPage />
+        {me.level && path.startsWith('/admin') ? <AdminPage level={me.level} sees={me.sees ?? []} />
           : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} retake={!!config.retake} />
           : path === '/projects' ? <ProjectsPage />
           : path === '/library' ? <LibraryPage />
@@ -189,8 +194,21 @@ function App() {
  * The menu down the left side: where one can go, and at the foot the credits, the language and the way out.
  * It can be folded to a strip of icons.
  */
+/** The admin pages, in the order of the menu; each is shown to the levels that may read what it needs. */
+const ADMIN_MENU: { tab: string; icon: ReactNode; needs: string[] }[] = [
+  { tab: 'overview', icon: <LayoutDashboard size={17} />, needs: ['overview'] },
+  { tab: 'users', icon: <Users size={17} />, needs: ['users'] },
+  { tab: 'work', icon: <ListChecks size={17} />, needs: ['jobs', 'projects'] },
+  { tab: 'works', icon: <Film size={17} />, needs: ['works'] },
+  { tab: 'spend', icon: <Receipt size={17} />, needs: ['spend'] },
+  { tab: 'settings', icon: <SlidersHorizontal size={17} />, needs: ['settings'] },
+  { tab: 'admins', icon: <ShieldCheck size={17} />, needs: ['admins'] },
+  { tab: 'log', icon: <ScrollText size={17} />, needs: ['log'] },
+];
+
 function Side({ me, config, path, reload }: { me: Me; config: Config; path: string; reload: () => void }) {
   const { t } = useT();
+  const place = useLocationKey();
   const [folded, setFolded] = useState(() => localStorage.getItem('video.menu') === 'folded');
   const small = folded;
   const fold = () => setFolded((f) => { localStorage.setItem('video.menu', f ? 'open' : 'folded'); return !f; });
@@ -201,15 +219,17 @@ function Side({ me, config, path, reload }: { me: Me; config: Config; path: stri
   return (
     <nav aria-label={t('nav.menu')} className={cx('flex shrink-0 flex-col gap-1 border-r border-line bg-panel py-3 transition-[width]', small ? 'w-[60px] items-center px-2.5' : 'w-56 px-3')}>
       <div className={cx('mb-2 flex h-10 items-center', small ? 'justify-center' : 'gap-2 px-1')}>
-        {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}</Link>}
+        {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}{me.level && <span className="rounded-full bg-pri-s px-2 py-0.5 text-[10px] font-medium text-pri">{t('app.admin')}</span>}</Link>}
         <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
       </div>
+      {me.level ? ADMIN_MENU.filter((x) => x.needs.every((n) => me.sees?.includes(n))).map((x) => item('/admin?tab=' + x.tab, x.icon, t(('admin.' + x.tab) as Key), path === '/admin' && (new URLSearchParams(place.split('?')[1] ?? '').get('tab') ?? 'overview') === x.tab)) : <>
       {item('/new', <Plus size={17} />, t('nav.new'), path === '/new')}
       {item('/projects', <FolderOpen size={17} />, t('nav.projects'), path === '/projects')}
       {item('/library', <Images size={17} />, t('nav.assets'), path === '/library')}
       {item('/templates', <LayoutTemplate size={17} />, t('nav.templates'), path === '/templates')}
       {item('/techniques', <Clapperboard size={17} />, t('nav.techniques'), path === '/techniques')}
       {item('/credits', <Coins size={17} />, t('nav.credits'), path === '/credits')}
+      </>}
       <div className="flex-1" />
       <Account me={me} config={config} small={small} reload={reload} />
     </nav>
