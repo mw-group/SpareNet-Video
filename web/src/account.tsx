@@ -7,7 +7,7 @@ import { Camera, Coins, LogOut, RefreshCw, RotateCcw, Settings, ShieldCheck, Use
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Avatar, { genConfig, type AvatarFullConfig } from 'react-nice-avatar';
 import { api, money, type Config, type Me } from './api';
-import { LANGS, setLang, useT } from './i18n';
+import { LANGS, setLang, useT, type Key } from './i18n';
 import { LangMenu } from './lang-menu';
 import { setGuide, useGuide } from './pages/coach';
 import { Link } from './router';
@@ -25,7 +25,7 @@ export const DEFAULTS = {
  * A person's face: the picture they uploaded, else the drawn face they chose, else a drawn face made from
  * their e-mail, which is the same every time. Drawn faces are made in the page from a few choices.
  */
-export function Face({ user, size = 32 }: { user: Pick<User, 'email' | 'avatar' | 'face'>; size?: number }) {
+export function Face({ user, size = 32 }: { user: Pick<User, 'email'> & Partial<Pick<User, 'avatar' | 'face'>>; size?: number }) {
   const drawn = useMemo(() => (user.face && Object.keys(user.face).length ? user.face as AvatarFullConfig : genConfig(user.email || '?')), [user.face, user.email]);
   return user.avatar
     ? <img src={user.avatar} alt="" style={{ width: size, height: size }} className="shrink-0 rounded-full bg-soft object-cover" />
@@ -77,7 +77,7 @@ export function Account({ me, config, small, reload }: { me: Me; config: Config;
           <button type="button" role="menuitem" className={row} onClick={() => void api('/session', undefined, 'DELETE').then(reload)}><LogOut size={16} />{t('app.signOut')}</button>
         </div>
       )}</Leaving>}
-      {tab && <AccountWindow user={user} config={config} tab={tab} setTab={setTab} close={() => setTab(null)} reload={reload} />}
+      {tab && <AccountWindow user={user} config={config} tab={tab} close={() => setTab(null)} reload={reload} />}
     </div>
   );
 }
@@ -92,27 +92,141 @@ async function squared(file: File, side = 256): Promise<{ mime: string; data: st
   return { mime: 'image/jpeg', data: canvas.toDataURL('image/jpeg', 0.86).split(',')[1]! };
 }
 
-function AccountWindow({ user, config, tab, setTab, close, reload }: { user: User; config: Config; tab: 'profile' | 'settings'; setTab: (t: 'profile' | 'settings') => void; close: () => void; reload: () => void }) {
+// Every country and region code; the names come from the browser, in the language of the page.
+const COUNTRIES = ('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW').split(' ');
+const TAG = { ja: 'ja-JP', zh: 'zh-CN', en: 'en-US' } as const;
+const ROLES = ['person', 'student', 'creator', 'company'] as const;
+const USES = ['short', 'ad', 'teach', 'story', 'other'] as const;
+const LEVELS = ['new', 'some', 'pro'] as const;
+
+/** A face not saved yet: a drawn one, an uploaded picture, or `null` for going back to the default one. */
+type Draft = { face: AvatarFullConfig } | { avatar: { mime: string; data: string } } | null;
+
+function AccountWindow({ user, config, tab, close, reload }: { user: User; config: Config; tab: 'profile' | 'settings'; close: () => void; reload: () => void }) {
+  return tab === 'profile' ? <ProfileWindow user={user} close={close} reload={reload} /> : <SettingsWindow config={config} close={close} />;
+}
+
+function ProfileWindow({ user, close, reload }: { user: User; close: () => void; reload: () => void }) {
   const { t, lang } = useT();
-  const guide = useGuide();
-  const [name, setName] = useState(user.name);
+  const about = user.about;
+  const [form, setForm] = useState({ name: user.name, bio: about?.bio ?? '', country: about?.country ?? '', city: about?.city ?? '', role: about?.role ?? '', use: about?.use ?? '', level: about?.level ?? '' });
+  const [draft, setDraft] = useState<Draft | undefined>(undefined);
+  const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
+  const set = (k: keyof typeof form, v: string) => { setForm((f) => ({ ...f, [k]: v })); setSaved(false); };
+  const countries = useMemo(() => {
+    const names = new Intl.DisplayNames([TAG[lang]], { type: 'region' });
+    return COUNTRIES.map((id) => ({ id, name: names.of(id) ?? id })).sort((x, y) => x.name.localeCompare(y.name, TAG[lang]));
+  }, [lang]);
+  const when = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString(TAG[lang], { dateStyle: 'medium', timeStyle: 'short' }) : t('acct.none'));
+  // What the window shows as the face: the choice not saved yet, else the saved one.
+  const shown: Pick<User, 'email' | 'avatar' | 'face'> = draft === undefined ? user
+    : draft === null ? { email: user.email }
+    : 'face' in draft ? { email: user.email, face: draft.face as Record<string, string | boolean> }
+    : { email: user.email, avatar: `data:${draft.avatar.mime};base64,${draft.avatar.data}` };
+  const same = draft === undefined && form.name.trim() === user.name && (['bio', 'country', 'city', 'role', 'use', 'level'] as const).every((k) => form[k].trim() === (about?.[k] ?? ''));
+  const save = async () => {
+    setBusy(true); setProblem(''); setSaved(false);
+    try {
+      await api('/profile', { ...form, ...(draft === undefined ? {} : draft === null ? { avatar: null } : draft) });
+      setDraft(undefined); setSaved(true); reload();
+    } catch { setProblem(t('acct.failed')); }
+    setBusy(false);
+  };
+  const label = 'block text-xs text-dim';
+  const select = (k: 'role' | 'use' | 'level', values: readonly string[]) => (
+    <select className={cx(inputClass, 'mt-1')} value={form[k]} onChange={(e) => set(k, e.target.value)}>
+      <option value="">{t('acct.unset')}</option>
+      {values.map((v) => <option key={v} value={v}>{t(`acct.${k}.${v}` as Key)}</option>)}
+    </select>
+  );
+  return (
+    <Modal title={t('acct.profile')} close={close} closeLabel={t('node.close')} sticky={picking}>
+      <div className="flex items-center gap-4">
+        <button type="button" onClick={() => setPicking(true)} aria-label={t('acct.changeFace')} title={t('acct.changeFace')} className="group relative shrink-0 rounded-full">
+          <Face user={shown} size={84} />
+          <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/45 text-white opacity-0 transition group-hover:opacity-100 group-focus-visible:opacity-100"><Camera size={20} /></span>
+        </button>
+        <div className="min-w-0 text-sm">
+          <div className="truncate text-base font-semibold">{form.name.trim() || user.name}</div>
+          <dl className="mt-1.5 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-dim">
+            <dt>{t('acct.joined')}</dt><dd className="text-ink">{when(about?.joined)}</dd>
+            <dt>{t('acct.seen')}</dt><dd className="text-ink">{when(about?.seen)}</dd>
+            <dt>{t('acct.by')}</dt><dd className="text-ink">{about?.by ? (BY[about.by] ?? about.by) : t('acct.none')}</dd>
+          </dl>
+        </div>
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-x-4 gap-y-4">
+        <label className={label}>{t('acct.name')}<input className={cx(inputClass, 'mt-1')} value={form.name} maxLength={40} onChange={(e) => set('name', e.target.value)} /></label>
+        <label className={label}>{t('acct.email')}<input className={cx(inputClass, 'mt-1 text-mute')} value={user.email} readOnly title={t('acct.emailHint')} /></label>
+        <label className={cx(label, 'col-span-2')}>{t('acct.bio')}<input className={cx(inputClass, 'mt-1')} value={form.bio} maxLength={160} placeholder={t('acct.bioHint')} onChange={(e) => set('bio', e.target.value)} /></label>
+        <label className={label}>{t('acct.country')}
+          <select className={cx(inputClass, 'mt-1')} value={form.country} onChange={(e) => set('country', e.target.value)}>
+            <option value="">{t('acct.unset')}</option>
+            {countries.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+        <label className={label}>{t('acct.city')}<input className={cx(inputClass, 'mt-1')} value={form.city} maxLength={60} onChange={(e) => set('city', e.target.value)} /></label>
+        <label className={label}>{t('acct.role')}{select('role', ROLES)}</label>
+        <label className={label}>{t('acct.use')}{select('use', USES)}</label>
+        <label className={label}>{t('acct.level')}{select('level', LEVELS)}</label>
+      </div>
+      <div className="mt-5 flex items-center justify-end gap-3">
+        {problem && <span className="text-sm text-err">{problem}</span>}
+        {saved && <span className="text-sm text-ok">{t('acct.saved')}</span>}
+        {draft !== undefined && !saved && <span className="text-xs text-mute">{t('acct.notYet')}</span>}
+        <Button onClick={close}>{t('node.close')}</Button>
+        <Button kind="primary" disabled={busy || same} onClick={() => void save()}>{t('acct.save')}</Button>
+      </div>
+      {picking && <FaceWindow email={user.email} choose={(d) => { setDraft(d); setSaved(false); setPicking(false); }} close={() => setPicking(false)} />}
+    </Modal>
+  );
+}
+
+/** The ways in, by the word the account system uses for each. */
+const BY: Record<string, string> = { email: 'E-mail', google: 'Google', line: 'LINE', dev: 'Dev' };
+
+/** Over the profile: pick a drawn face or bring a picture. Nothing is saved here; the choice goes back to the profile. */
+function FaceWindow({ email, choose, close }: { email: string; choose: (d: Draft) => void; close: () => void }) {
+  const { t } = useT();
+  const [faces, setFaces] = useState(() => Array.from({ length: 12 }, () => genConfig()));
+  const [problem, setProblem] = useState('');
+  const pick = useRef<HTMLInputElement>(null);
+  const bring = async (file: File | undefined) => {
+    if (!file) return;
+    try { choose({ avatar: await squared(file) }); } catch { setProblem(t('acct.badPicture')); }
+  };
+  return (
+    <Modal title={t('acct.changeFace')} close={close} closeLabel={t('node.close')}>
+      <div className="flex items-center justify-between text-sm">
+        <span className="font-medium">{t('acct.faces')}</span>
+        <button type="button" onClick={() => setFaces(Array.from({ length: 12 }, () => genConfig()))} className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs text-dim hover:bg-soft hover:text-ink"><RefreshCw size={13} />{t('acct.moreFaces')}</button>
+      </div>
+      <div className="mt-3 grid grid-cols-6 gap-2">
+        {faces.map((f, i) => (
+          <button key={i} type="button" aria-label={t('acct.face', { n: i + 1 })} onClick={() => choose({ face: f })} className="flex aspect-square items-center justify-center rounded-2xl hover:bg-soft focus-visible:bg-soft">
+            <Avatar aria-hidden style={{ width: 64, height: 64 }} {...f} />
+          </button>
+        ))}
+      </div>
+      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
+        <input ref={pick} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { void bring(e.target.files?.[0]); e.target.value = ''; }} />
+        <Button onClick={() => pick.current?.click()}><Camera size={15} />{t('acct.newFace')}</Button>
+        <button type="button" onClick={() => choose(null)} className="inline-flex h-9 items-center gap-2 rounded-full px-3 text-sm text-dim hover:bg-soft hover:text-ink"><Face user={{ email }} size={22} /><RotateCcw size={14} />{t('acct.noFace')}</button>
+        {problem && <span className="text-sm text-err">{problem}</span>}
+      </div>
+    </Modal>
+  );
+}
+
+function SettingsWindow({ config, close }: { config: Config; close: () => void }) {
+  const { t, lang } = useT();
+  const guide = useGuide();
   const [dots, setDots] = useState(() => localStorage.getItem('video.dots') !== 'off');
   const [aspect, setAspect] = useState(DEFAULTS.aspect || config.aspects[0]!);
   const [seconds, setSeconds] = useState(DEFAULTS.seconds || 30);
-  const pick = useRef<HTMLInputElement>(null);
-  const [faces, setFaces] = useState(() => Array.from({ length: 12 }, () => genConfig()));
-  const send = async (body: unknown) => {
-    setBusy(true); setProblem(''); setSaved(false);
-    try { await api('/profile', body); setSaved(true); reload(); } catch { setProblem(t('acct.failed')); }
-    setBusy(false);
-  };
-  const face = async (file: File | undefined) => {
-    if (!file) return;
-    try { await send({ avatar: await squared(file) }); } catch { setProblem(t('acct.badPicture')); }
-  };
   const line = 'flex items-center justify-between gap-4 border-b border-line py-3 text-sm last:border-b-0';
   const toggle = (on: boolean, set: (v: boolean) => void, label: string) => (
     <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={() => set(!on)} className={cx('relative h-6 w-11 shrink-0 rounded-full transition', on ? 'bg-pri' : 'bg-line')}>
@@ -125,62 +239,13 @@ function AccountWindow({ user, config, tab, setTab, close, reload }: { user: Use
     </div>
   );
   return (
-    <Modal title={t('acct.title')} close={close} closeLabel={t('node.close')}>
-      <div className="flex gap-6">
-        <div role="tablist" className="flex w-36 shrink-0 flex-col gap-1">
-          {(['profile', 'settings'] as const).map((k) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={cx('flex h-10 items-center gap-2.5 rounded-xl px-3 text-left text-sm', tab === k ? 'bg-pri-s text-ink' : 'text-dim hover:bg-soft hover:text-ink')}>
-              {k === 'profile' ? <UserRound size={16} /> : <Settings size={16} />}{t(k === 'profile' ? 'acct.profile' : 'acct.settings')}
-            </button>
-          ))}
-        </div>
-        <div className="min-h-[300px] min-w-0 flex-1">
-          {tab === 'profile' ? (
-            <div key="p" className="fade-in">
-              <div className="flex items-center gap-4">
-                <Face user={user} size={72} />
-                <div className="flex flex-wrap gap-2">
-                  <input ref={pick} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { void face(e.target.files?.[0]); e.target.value = ''; }} />
-                  <Button size="sm" disabled={busy} onClick={() => pick.current?.click()}><Camera size={14} />{t('acct.newFace')}</Button>
-                  {(user.avatar || user.face) && <Button size="sm" kind="ghost" disabled={busy} onClick={() => void send({ avatar: null })}><RotateCcw size={14} />{t('acct.noFace')}</Button>}
-                </div>
-              </div>
-              <div className="mt-5 flex items-center justify-between text-xs text-dim">
-                <span>{t('acct.faces')}</span>
-                <button type="button" onClick={() => setFaces(Array.from({ length: 12 }, () => genConfig()))} className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 hover:bg-soft hover:text-ink"><RefreshCw size={13} />{t('acct.moreFaces')}</button>
-              </div>
-              <div className="mt-2 grid grid-cols-6 gap-2">
-                {faces.map((f, i) => (
-                  <button key={i} type="button" disabled={busy} aria-label={t('acct.face', { n: i + 1 })} onClick={() => void send({ face: f })} className="flex aspect-square items-center justify-center rounded-xl hover:bg-soft focus-visible:bg-soft">
-                    <Avatar aria-hidden style={{ width: 48, height: 48 }} {...f} />
-                  </button>
-                ))}
-              </div>
-              <label className="mt-5 block text-xs text-dim">{t('acct.name')}
-                <input className={cx(inputClass, 'mt-1')} value={name} maxLength={40} onChange={(e) => { setName(e.target.value); setSaved(false); }} />
-              </label>
-              <label className="mt-4 block text-xs text-dim">{t('acct.email')}
-                <input className={cx(inputClass, 'mt-1 text-mute')} value={user.email} readOnly />
-              </label>
-              <p className="mt-1 text-xs text-mute">{t('acct.emailHint')}</p>
-              <div className="mt-5 flex items-center justify-end gap-3">
-                {problem && <span className="text-sm text-err">{problem}</span>}
-                {saved && <span className="text-sm text-ok">{t('acct.saved')}</span>}
-                <Button kind="primary" disabled={busy || name.trim() === user.name} onClick={() => void send({ name })}>{t('acct.save')}</Button>
-              </div>
-            </div>
-          ) : (
-            <div key="s" className="fade-in">
-              <div className={line}><span>{t('acct.lang')}</span>{chips(LANGS.map((l) => l.id), lang, setLang, (v) => LANGS.find((l) => l.id === v)!.label)}</div>
-              <div className={line}><span><span className="block">{t('acct.guide')}</span><span className="block text-xs text-mute">{t('acct.guideHint')}</span></span>{toggle(guide, setGuide, t('acct.guide'))}</div>
-              <div className={line}><span><span className="block">{t('acct.dots')}</span><span className="block text-xs text-mute">{t('acct.dotsHint')}</span></span>{toggle(dots, (v) => { setDots(v); localStorage.setItem('video.dots', v ? 'on' : 'off'); }, t('acct.dots'))}</div>
-              <div className={line}><span>{t('acct.aspect')}</span>{chips(config.aspects, aspect, (v) => { setAspect(v); localStorage.setItem('video.aspect', v); }, (v) => v)}</div>
-              <div className={line}><span>{t('acct.seconds')}</span>{chips([10, 15, 30, 60] as const, seconds as 10, (v) => { setSeconds(v); localStorage.setItem('video.seconds', String(v)); }, (v) => t('acct.secs', { n: v }))}</div>
-              <p className="mt-3 text-xs text-mute">{t('acct.device')}</p>
-            </div>
-          )}
-        </div>
-      </div>
+    <Modal title={t('acct.settings')} close={close} closeLabel={t('node.close')}>
+      <div className={line}><span>{t('acct.lang')}</span>{chips(LANGS.map((l) => l.id), lang, setLang, (v) => LANGS.find((l) => l.id === v)!.label)}</div>
+      <div className={line}><span><span className="block">{t('acct.guide')}</span><span className="block text-xs text-mute">{t('acct.guideHint')}</span></span>{toggle(guide, setGuide, t('acct.guide'))}</div>
+      <div className={line}><span><span className="block">{t('acct.dots')}</span><span className="block text-xs text-mute">{t('acct.dotsHint')}</span></span>{toggle(dots, (v) => { setDots(v); localStorage.setItem('video.dots', v ? 'on' : 'off'); }, t('acct.dots'))}</div>
+      <div className={line}><span>{t('acct.aspect')}</span>{chips(config.aspects, aspect, (v) => { setAspect(v); localStorage.setItem('video.aspect', v); }, (v) => v)}</div>
+      <div className={line}><span>{t('acct.seconds')}</span>{chips([10, 15, 30, 60] as const, seconds as 10, (v) => { setSeconds(v); localStorage.setItem('video.seconds', String(v)); }, (v) => t('acct.secs', { n: v }))}</div>
+      <p className="mt-3 text-xs text-mute">{t('acct.device')}</p>
     </Modal>
   );
 }
