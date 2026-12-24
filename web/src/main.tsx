@@ -91,8 +91,8 @@ function App() {
       ))}
     </div>
   );
-  // The page for visitors can be looked at while signed in too, at its own address.
-  if (path === '/welcome' && me.user) return <Landing name={t('app.name')} langs={langs} enter={() => navigate('/')} />;
+  // The front page is the site's first address for everyone; signed in, it leads on to the workspace.
+  if (path === '/' && me.user) return <Landing name={t('app.name')} langs={langs} signed enter={() => navigate('/new')} />;
   if (!me.user) {
     // A visitor gets the page that explains the service. /signin is the same page with the box open.
     const open = signing || path === '/signin';
@@ -102,7 +102,7 @@ function App() {
         <Landing name={t('app.name')} langs={langs} enter={() => setSigning(true)} />
         {open && (
           <Modal title={t('app.signIn')} close={close} closeLabel={t('node.close')}>
-            <SignIn config={config} done={() => { setSigning(false); navigate('/'); load(); }} />
+            <SignIn config={config} done={() => { setSigning(false); navigate('/new'); load(); }} />
           </Modal>
         )}
       </>
@@ -146,7 +146,7 @@ function Side({ me, config, path, langs, reload }: { me: Me; config: Config; pat
         {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}</Link>}
         <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
       </div>
-      {item('/', <Plus size={17} />, t('nav.new'), path === '/')}
+      {item('/new', <Plus size={17} />, t('nav.new'), path === '/new')}
       {item('/projects', <FolderOpen size={17} />, t('nav.projects'), path === '/projects')}
       {item('/library', <Images size={17} />, t('nav.assets'), path === '/library')}
       {item('/templates', <LayoutTemplate size={17} />, t('nav.templates'), path === '/templates')}

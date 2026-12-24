@@ -17,9 +17,10 @@ const TEXT = {
   navWhy: w('特長', '特点', 'Why'),
   navStyles: w('スタイル', '风格', 'Styles'),
   navWorks: w('作品', '作品', 'Films'),
-  navCredits: w('料金', '费用', 'Pricing'),
+  navCredits: w('クレジット', '点数', 'Credits'),
   signIn: w('ログイン', '登录', 'Sign in'),
-  start: w('無料ではじめる', '免费开始', 'Start free'),
+  start: w('つくりはじめる', '开始制作', 'Start making'),
+  workspace: w('ワークスペースへ', '进入工作台', 'Open workspace'),
   badge: w('AI アニメーション制作', 'AI 动画制作', 'AI animation maker'),
   h1a: w('監督じゃなくても、', '不是导演，', 'Not a director?'),
   h1b: w('思いどおりのアニメが作れる。', '也能做出想要的动画。', 'Make the film you imagine.'),
@@ -40,12 +41,12 @@ const TEXT = {
   when: w('使いどき：', '什么时候用：', 'When: '),
   worksTitle: w('このサービスで作った動画', '用它做出来的视频', 'Films made here'),
   worksLead: w('どれも、ひとことのアイデアから作られています。「同じように作る」を押すと、その作品の作り方（スタイル、長さ、見せ方、カット割り）で自分の動画を作れます。', '每一部都是从一句话开始的。点“做同款”，就能用这部作品的做法（风格、时长、讲故事的手法、镜头拍法）来做你自己的视频。', 'Each one began as a single sentence. "Make the same kind" starts your own film with the way that one was made: look, length, way of telling and shot plan.'),
-  creditsTitle: w('使った分だけのクレジット制', '按点数计费，用多少算多少', 'Credits: pay for what you make'),
-  creditsLead: w('作る前に必要なクレジットが分かります。失敗した生成にはかかりません。', '开始制作前就能看到需要多少点数。生成失败不扣点。', 'You see what a step costs before it starts. A failed generation costs nothing.'),
+  creditsTitle: w('クレジットについて', '关于点数', 'About credits'),
+  creditsLead: w('動画づくりにはクレジットを使います。作る前に必要なクレジットが分かり、失敗した生成では減りません。', '制作视频要用点数。开始前就能看到需要多少，生成失败不扣点。', 'Making a film uses credits. You see what a step needs before it starts, and a failed generation takes none.'),
   credits1: w('作る前に見積もり', '先看预计点数', 'An estimate first'),
   credits1d: w('長さを決めた時点で、全体のおおよそのクレジットが出ます。', '定好时长，就能看到整部片子大约要多少点数。', 'Set the length and see about what the whole film costs.'),
   credits2: w('直したい所だけ作り直し', '只重做想改的地方', 'Remake only what you change'),
-  credits2d: w('1 枚の絵、1 カットだけを作り直せます。変えていない所にはかかりません。', '可以只重做一张图、一个镜头。没改的地方不花点数。', 'One picture or one shot can be made again. What you leave alone costs nothing.'),
+  credits2d: w('1 枚の絵、1 カットだけを作り直せます。変えていない所では減りません。', '可以只重做一张图、一个镜头。没改的地方不用点数。', 'One picture or one shot can be made again. What you leave alone takes none.'),
   credits3: w('履歴がすべて見える', '每一笔都看得到', 'Every charge is listed'),
   credits3d: w('いつ、どのプロジェクトの何に使ったかを一覧できます。', '什么时候、哪个项目、用在了什么上，都有明细。', 'When, in which project and for what: it is all in the list.'),
   endTitle: w('最初の 1 本を作ってみませんか', '来做你的第一部吧', 'Make your first film'),
@@ -94,7 +95,7 @@ const EXAMPLES: W[] = [
 ];
 
 /** `enter` is how a visitor gets in: it opens the way to sign in (or, signed in already, the form for a new film). */
-export function Landing({ name, langs, enter }: { name: string; langs: ReactNode; enter: () => void }) {
+export function Landing({ name, langs, enter, signed }: { name: string; langs: ReactNode; enter: () => void; signed?: boolean }) {
   const { lang } = useT();
   const works = useWorks();
   const start = (idea: string) => { keep({ idea }); enter(); };
@@ -118,8 +119,8 @@ export function Landing({ name, langs, enter }: { name: string; langs: ReactNode
           </nav>
           <div className="flex-1" />
           <div className="hidden sm:block">{langs}</div>
-          <button type="button" onClick={enter} className="text-sm text-dim hover:text-ink">{s(TEXT.signIn)}</button>
-          <button type="button" onClick={enter} className={cx('inline-flex h-9 items-center rounded-full px-4 text-sm font-semibold text-white hover:brightness-110', GRADIENT)}>{s(TEXT.start)}</button>
+{!signed && <button type="button" onClick={enter} className="text-sm text-dim hover:text-ink">{s(TEXT.signIn)}</button>}
+          <button type="button" onClick={enter} className={cx('inline-flex h-9 items-center rounded-full px-4 text-sm font-semibold text-white hover:brightness-110', GRADIENT)}>{s(signed ? TEXT.workspace : TEXT.start)}</button>
         </div>
       </header>
 

@@ -110,7 +110,7 @@ export function TemplatesPage() {
           <h2 className="mb-1 text-lg font-semibold">{t('work.title')}</h2>
           <p className="mb-4 text-sm text-dim">{t('work.about')}</p>
           <ul className="mb-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {works.map((k) => <li key={k.id}><WorkCard work={k} same={(id) => navigate('/?like=' + id)} /></li>)}
+            {works.map((k) => <li key={k.id}><WorkCard work={k} same={(id) => navigate('/new?like=' + id)} /></li>)}
           </ul>
           <h2 className="mb-1 text-lg font-semibold">{t('tpl.ready')}</h2>
         </>
@@ -121,7 +121,7 @@ export function TemplatesPage() {
           const style = STYLES.find((s) => s.id === p.style);
           return (
             <li key={p.id}>
-              <Link to={'/?template=' + p.id} className="group flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-card transition hover:border-pri">
+              <Link to={'/new?template=' + p.id} className="group flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-card transition hover:border-pri">
                 <div className="relative overflow-hidden">
                   <img src={`/styles/${p.style}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover transition group-hover:scale-105" />
                   <span className="absolute top-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] text-white">{style?.[lang]}</span>

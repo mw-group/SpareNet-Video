@@ -241,7 +241,7 @@ export function ProjectsPage() {
             <Search size={15} aria-hidden className="absolute top-1/2 left-3 -translate-y-1/2 text-mute" />
             <input className={cx(inputClass, 'pl-9')} type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('list.search')} aria-label={t('list.search')} />
           </label>
-          <Link to="/" className="inline-flex h-10 items-center gap-2 rounded-full bg-pri px-4 text-sm font-medium text-pri-ink hover:brightness-110"><Clapperboard size={16} aria-hidden />{t('nav.new')}</Link>
+          <Link to="/new" className="inline-flex h-10 items-center gap-2 rounded-full bg-pri px-4 text-sm font-medium text-pri-ink hover:brightness-110"><Clapperboard size={16} aria-hidden />{t('nav.new')}</Link>
         </div>
         {projects && !projects.length && <p className="rounded-2xl border border-dashed border-line px-6 py-12 text-center text-sm text-mute">{t('list.empty')}</p>}
         {!!projects?.length && shown && !shown.length && <p className="py-12 text-center text-sm text-mute">{t('list.noMatch')}</p>}
