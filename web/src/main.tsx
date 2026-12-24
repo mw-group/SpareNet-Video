@@ -1,4 +1,4 @@
-import { BadgeCheck, Coins, FolderOpen, Globe, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
+import { BadgeCheck, Clapperboard, Coins, FolderOpen, Globe, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
@@ -6,7 +6,7 @@ import { ApiError, api, type Config, type Me } from './api';
 import { LANGS, setLang, useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { ListPage, ProjectsPage } from './pages/list';
-import { CreditsPage, LibraryPage, TemplatesPage } from './pages/more';
+import { CreditsPage, LibraryPage, TechniquesPage, TemplatesPage } from './pages/more';
 import { ProjectPage } from './pages/project';
 import { Link, Router, match, useLocationKey, usePath } from './router';
 import { Button, cx, inputClass } from './ui';
@@ -107,6 +107,7 @@ function App() {
           : path === '/projects' ? <ProjectsPage />
           : path === '/library' ? <LibraryPage />
           : path === '/templates' ? <TemplatesPage />
+          : path === '/techniques' ? <TechniquesPage />
           : path === '/credits' ? <CreditsPage devLogin={config.devLogin} reload={load} />
           : <ListPage key={place} config={config} />}
       </main>
@@ -138,6 +139,7 @@ function Side({ me, config, path, langs, reload }: { me: Me; config: Config; pat
       {item('/projects', <FolderOpen size={17} />, t('nav.projects'), path === '/projects')}
       {item('/library', <Images size={17} />, t('nav.assets'), path === '/library')}
       {item('/templates', <LayoutTemplate size={17} />, t('nav.templates'), path === '/templates')}
+      {item('/techniques', <Clapperboard size={17} />, t('nav.techniques'), path === '/techniques')}
       {item('/credits', <Coins size={17} />, t('nav.credits'), path === '/credits')}
       <div className="flex-1" />
       {me.balance && (small

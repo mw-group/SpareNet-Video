@@ -1,11 +1,12 @@
 // The teaching side of the pages: a shot's choices in plain words, what a director's assistant would
 // point out, other ways to film a shot, and a short guide for each step. All of it can be switched off.
 
-import { Check, GraduationCap, Lightbulb, Loader2, Shuffle, X } from 'lucide-react';
+import { Check, Clapperboard, GraduationCap, Lightbulb, Loader2, Shuffle, X } from 'lucide-react';
 import { useState, useSyncExternalStore } from 'react';
 import { ApiError, api, type Finding, type Node } from '../api';
 import { ADVICE, AFTER, BRIEF, CRAFT, CRAFT_FIELDS, FIELD_NAME, STEP_GUIDE, type CraftField } from '../coach-words';
 import { useT } from '../i18n';
+import { SHOT_TECHNIQUES } from '../techniques';
 import { Button, Modal, cx, inputClass } from '../ui';
 
 // Whether the guiding texts are shown. On until the user switches them off; remembered on this device.
@@ -69,6 +70,7 @@ export function ShotCoach({ node, script, advice, retake, done }: { node: Node; 
   const { t, lang } = useT();
   const guide = useGuide();
   const [takes, setTakes] = useState<Shot[] | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const data = script.version?.data as { shots?: Shot[] } | undefined;
@@ -86,6 +88,7 @@ export function ShotCoach({ node, script, advice, retake, done }: { node: Node; 
       next.shots[index] = { ...next.shots[index], ...patch };
       await api(`/nodes/${script.id}/script`, { script: next, confirm: true });
       setTakes(null);
+      setChoosing(false);
       await done();
     } catch (e) { setError(e instanceof ApiError ? e.code : String(e)); }
     setBusy('');
@@ -117,6 +120,27 @@ export function ShotCoach({ node, script, advice, retake, done }: { node: Node; 
           )}
         </div>
       ))}
+      {guide && <Button size="sm" kind="ghost" disabled={!!busy} onClick={() => setChoosing(true)}><Clapperboard size={13} />{t('tech.apply')}</Button>}
+      {choosing && (
+        <Modal title={t('tech.pick')} close={() => setChoosing(false)} closeLabel={t('node.close')} wide>
+          <p className="mb-3 text-sm text-dim">{t('tech.pickHint')}</p>
+          <ul className="grid max-h-[62vh] grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3">
+            {SHOT_TECHNIQUES.map((k) => (
+              <li key={k.id} className="flex flex-col overflow-hidden rounded-xl border border-line bg-card">
+                <img src={`/techniques/${k.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover" />
+                <div className="flex flex-1 flex-col p-2.5">
+                  <div className="text-sm font-medium">{k.name[lang]}</div>
+                  <p className="mt-0.5 text-xs leading-snug text-dim">{k.does[lang]}</p>
+                  <p className="mt-0.5 flex-1 text-[11px] leading-snug text-mute">{t('tech.when')}{k.when[lang]}</p>
+                  <Button size="sm" kind="primary" className="mt-2 self-start" disabled={!!busy} onClick={() => void write('tech' + k.id, { size: k.size, angle: k.angle, move: k.move, camera: k.camera, why: k.does[lang] })}>
+                    {busy === 'tech' + k.id && <Loader2 size={13} className="animate-spin" />}{t('tech.use')}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </Modal>
+      )}
       {retake && guide && !takes && (
         <Button size="sm" kind="ghost" disabled={!!busy} onClick={() => void ask()}>{busy === 'ask' ? <Loader2 size={13} className="animate-spin" /> : <Shuffle size={13} />}{t('coach.retake')}</Button>
       )}

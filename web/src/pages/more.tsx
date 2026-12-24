@@ -6,6 +6,7 @@ import { api, type Balance } from '../api';
 import { useT, type Key } from '../i18n';
 import { Link, navigate } from '../router';
 import { STYLES } from '../styles';
+import { FILM_TECHNIQUES, SHOT_TECHNIQUES } from '../techniques';
 import { TEMPLATES } from '../templates';
 import { Button, Modal, cx, inputClass } from '../ui';
 
@@ -202,6 +203,32 @@ export function CreditsPage({ devLogin, reload }: { devLogin: boolean; reload: (
         </>
       )}
       {soon && <Modal title={t('cr.buy')} close={() => setSoon(false)} closeLabel={t('node.close')}><p className="text-sm text-dim">{t('cr.buySoon')}</p></Modal>}
+    </Page>
+  );
+}
+
+/** Every technique with its picture and its explanation: a small school of film-making to read through. */
+export function TechniquesPage() {
+  const { t, lang } = useT();
+  const card = (k: { id: string; name: Record<string, string>; does: Record<string, string>; when: Record<string, string> }) => (
+    <li key={k.id} className="flex flex-col overflow-hidden rounded-2xl border border-line bg-card">
+      <img src={`/techniques/${k.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover" />
+      <div className="p-4">
+        <div className="font-medium">{k.name[lang]}</div>
+        <p className="mt-1 text-sm leading-snug text-dim">{k.does[lang]}</p>
+        <p className="mt-1.5 text-xs leading-snug text-mute">{t('tech.when')}{k.when[lang]}</p>
+      </div>
+    </li>
+  );
+  return (
+    <Page title={t('nav.techniques')} count={SHOT_TECHNIQUES.length + FILM_TECHNIQUES.length}>
+      <p className="-mt-3 mb-6 text-sm text-dim">{t('tech.about')}</p>
+      <h2 className="mb-1 text-lg font-semibold">{t('tech.tell')}</h2>
+      <p className="mb-3 text-sm text-mute">{t('tech.tellWhere')}</p>
+      <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{FILM_TECHNIQUES.map(card)}</ul>
+      <h2 className="mt-10 mb-1 text-lg font-semibold">{t('tech.shots')}</h2>
+      <p className="mb-3 text-sm text-mute">{t('tech.shotsWhere')}</p>
+      <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">{SHOT_TECHNIQUES.map(card)}</ul>
     </Page>
   );
 }

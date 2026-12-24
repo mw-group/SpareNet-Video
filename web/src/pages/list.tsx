@@ -7,6 +7,7 @@ import { useT, type Key, type Lang } from '../i18n';
 import { errorText } from '../main';
 import { Link, navigate } from '../router';
 import { STYLES, STYLE_GROUPS, type StyleGroup } from '../styles';
+import { FILM_TECHNIQUES } from '../techniques';
 import { TEMPLATES } from '../templates';
 import { Button, cx, inputClass } from '../ui';
 import { BriefModal, GuideSwitch, useGuide } from './coach';
@@ -52,6 +53,7 @@ export function ListPage({ config }: { config: Config }) {
     return () => clearTimeout(timer);
   }, [seconds]);
 
+  const [tell, setTell] = useState<string[]>([]);
   const guide = useGuide();
   const [asking, setAsking] = useState(false);
   // With the guide on, a few questions come first; their answers go along with the idea.
@@ -62,7 +64,7 @@ export function ListPage({ config }: { config: Config }) {
     setError('');
     try {
       const words = style.trim() || STYLES.find((s) => s.id === picked)?.words || '';
-      const r = await api<{ id: string }>('/projects', { idea: notes ? `${idea.trim()}\n\n${notes}` : idea, style: words, seconds, aspect });
+      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect });
       navigate('/p/' + r.id);
     } catch (e) { setError(errorText(e, t, has)); setBusy(false); }
   };
@@ -123,6 +125,29 @@ export function ListPage({ config }: { config: Config }) {
               })}
             </div>
             <input className={cx(inputClass, 'mt-3')} aria-label={t('new.style')} placeholder={t('new.style')} value={style} onChange={(e) => setStyle(e.target.value)} maxLength={200} />
+
+            <div className="mt-5 flex flex-wrap items-baseline gap-3">
+              <div className="text-xs font-medium text-dim">{t('tech.tell')}</div>
+              <div className="text-xs text-mute">{t('tech.tellHint')}</div>
+              <div className="flex-1" />
+              <Link to="/techniques" className="text-xs text-dim hover:text-ink">{t('tech.all')}</Link>
+            </div>
+            <div className="mt-2 flex gap-3 overflow-x-auto p-0.5 pb-2">
+              {FILM_TECHNIQUES.map((k) => {
+                const on = tell.includes(k.id);
+                return (
+                  <button key={k.id} type="button" aria-pressed={on} title={k.does[lang]} onClick={() => setTell((old) => (on ? old.filter((x) => x !== k.id) : [...old, k.id].slice(-2)))}
+                    className={cx('group relative w-44 shrink-0 overflow-hidden rounded-xl border text-left transition', on ? 'border-pri ring-2 ring-pri' : 'border-line hover:border-dim')}>
+                    <img src={`/techniques/${k.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover" />
+                    <span className="block truncate px-2 py-1.5 text-xs font-medium">{k.name[lang]}</span>
+                    {on && <span className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-pri text-pri-ink"><Check size={13} aria-hidden /></span>}
+                  </button>
+                );
+              })}
+            </div>
+            {FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => (
+              <p key={k.id} className="mt-1 text-xs leading-snug text-dim"><span className="text-ink">{k.name[lang]}：</span>{k.does[lang]} <span className="text-mute">{t('tech.when')}{k.when[lang]}</span></p>
+            ))}
 
             <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 text-sm text-dim">
               <div className="flex items-center gap-2 whitespace-nowrap">{t('new.seconds')}
