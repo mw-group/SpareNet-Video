@@ -31,7 +31,6 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
 
   const [asking, setAsking] = useState(false);
   const [copying, setCopying] = useState(false);
-  const [sharing, setSharing] = useState(false);
   const load = useCallback(async () => {
     try {
       const v = await api<ProjectView>('/projects/' + id);
@@ -85,11 +84,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
           ) : view.auto.left > 0 && (
             <Button size="sm" kind="primary" onClick={() => setAsking(true)}><Zap size={14} />{t('auto.run')}</Button>
           )}
-          {view.nodes.some((n) => n.kind === 'final' && n.status === 'confirmed' && n.version?.file) && (
-            <button type="button" onClick={() => setSharing(true)} className={cx('flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', view.work === 'shown' ? 'bg-ok/15 text-ok' : 'bg-soft text-dim hover:text-ink')}>
-              <Share2 size={13} />{t((view.work ? 'pub.state.' + view.work : 'pub.offer') as Key)}
-            </button>
-          )}
+          {view.work === 'shown' && <span className="flex h-8 items-center gap-1.5 rounded-full bg-ok/15 px-3 text-xs text-ok"><Share2 size={13} />{t('pub.state.shown')}</span>}
           <button type="button" title={t('copy.title')} aria-label={t('copy.title')} onClick={() => setCopying(true)} className="flex h-8 w-8 items-center justify-center rounded-full bg-soft text-dim hover:text-ink"><Copy size={14} /></button>
           <GuideSwitch />
           <div className="flex rounded-full bg-soft p-0.5">
@@ -163,18 +158,6 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
       </aside>
 
       {editing && view.nodes[0]?.kind === 'script' && view.nodes[0].version && <ScriptEditor node={view.nodes[0]} close={() => setEditing(false)} done={load} />}
-      {sharing && (
-        <Modal title={t('pub.title')} close={() => setSharing(false)} closeLabel={t('node.close')}>
-          <p className="text-sm leading-relaxed text-dim">{t('pub.what')}</p>
-          <p className="mt-3 rounded-xl bg-soft px-4 py-3 text-sm">{t((view.work ? 'pub.now.' + view.work : 'pub.now.none') as Key)}</p>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button kind="ghost" onClick={() => setSharing(false)}>{t('node.close')}</Button>
-            {view.work
-              ? <Button onClick={() => { setSharing(false); void act(`/projects/${id}/publish`, { remove: true }); }}>{t('pub.back')}</Button>
-              : <Button kind="primary" onClick={() => { setSharing(false); void act(`/projects/${id}/publish`); }}><Share2 size={14} />{t('pub.go')}</Button>}
-          </div>
-        </Modal>
-      )}
       {copying && <CopyModal id={id} title={view.project.title} close={() => setCopying(false)} />}
       {asking && (
         <Modal title={t('auto.title')} close={() => setAsking(false)} closeLabel={t('node.close')}>

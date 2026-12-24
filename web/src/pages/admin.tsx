@@ -46,14 +46,13 @@ function SpendLine({ spend, t }: { spend: SpendNow | null; t: T }) {
 }
 
 interface UserLine { id: string; email: string; name: string; created_at: string; projects: number; balance: number; held: number }
-/** Films offered by their makers: which of them everyone gets to see. */
+/** Every finished film: which of them everyone gets to see on the public pages. */
 function Works() {
   const { t, has } = useT();
   const { data, error, again } = useLoad<{ works: ShownWork[] }>('works');
   const [fault, setFault] = useState('');
   if (!data) return <p className="text-sm text-err">{error}</p>;
   const set = async (id: string, state: string) => { try { await api('/admin/works/' + id, { state }); setFault(''); } catch (e) { setFault(errorText(e, t, has)); } again(); };
-  const tone: Record<string, Tone> = { pending: 'warn', shown: 'ok', hidden: 'neutral' };
   return (
     <>
       <p className="mb-4 text-sm text-dim">{t('admin.worksAbout')}</p>
@@ -64,12 +63,13 @@ function Works() {
           <li key={k.id} className="overflow-hidden rounded-xl border border-line bg-card">
             <video src={k.film} poster={k.cover ?? undefined} controls preload="none" className="aspect-video w-full bg-black" />
             <div className="p-3">
-              <div className="flex items-center gap-2"><Pill tone={tone[k.state] ?? 'neutral'}>{t(('pub.state.' + k.state) as Key)}</Pill><span className="truncate text-xs text-mute">{k.by} · {when(k.at)}</span></div>
+              <div className="flex items-center gap-2"><Pill tone={k.state === 'shown' ? 'ok' : 'neutral'}>{t(k.state === 'shown' ? 'pub.state.shown' : 'pub.state.none')}</Pill><span className="truncate text-xs text-mute">{k.by} · {when(k.at)}</span></div>
               <p className="mt-2 line-clamp-2 text-sm">{k.idea}</p>
               <p className="mt-1 truncate text-xs text-mute">{k.seconds}s · {k.aspect} · {k.style}</p>
               <div className="mt-3 flex gap-2">
-                {k.state !== 'shown' && <Button size="sm" kind="primary" onClick={() => void set(k.id, 'shown')}>{t('admin.worksShow')}</Button>}
-                {k.state !== 'hidden' && <Button size="sm" onClick={() => void set(k.id, 'hidden')}>{t('admin.worksHide')}</Button>}
+                {k.state === 'shown'
+                  ? <Button size="sm" onClick={() => void set(k.id, 'none')}>{t('admin.worksHide')}</Button>
+                  : <Button size="sm" kind="primary" onClick={() => void set(k.id, 'shown')}>{t('admin.worksShow')}</Button>}
                 <Link to={'/admin/projects/' + k.id} className="ml-auto self-center text-xs text-dim hover:text-ink">{t('admin.worksOpen')}</Link>
               </div>
             </div>

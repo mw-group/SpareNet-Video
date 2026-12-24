@@ -67,11 +67,6 @@ const WHY: { icon: ReactNode; name: W; text: W }[] = [
     text: w('脚本から完成まで、すべての素材が 1 枚のキャンバスに並びます。どこを変えるとどこに影響するかが分かります。', '从脚本到成片，所有素材排在一张画布上。改了哪里会影响哪里，一目了然。', 'Everything from script to film sits on one canvas. You see what a change will touch.') },
 ];
 
-const WORKS: { film: string; poster: string; idea: W }[] = [
-  { film: '/samples/penguin.mp4', poster: '/samples/penguin.jpg', idea: TEXT.heroIdea },
-  { film: '/samples/robot.mp4', poster: '/samples/robot.jpg', idea: w('女の子とロボットが、放課後の公園でにんじんを育てる', '小女孩和机器人放学后在公园种胡萝卜', 'A girl and a robot grow carrots in the park after school') },
-  { film: '/samples/cat.mp4', poster: '/samples/cat.jpg', idea: w('屋根の上で飛ぶ練習をする茶トラの猫', '橘猫在屋顶上学飞', 'A ginger cat learns to fly on the rooftops') },
-];
 
 const WALL = ['anime', 'pastoral', 'watercolor', 'ink', 'wuxia', 'noir', 'cyberpunk', 'clay', 'papercut', 'pixel', 'ukiyoe', 'film3d'];
 const SHOW_SHOT = ['push_face', 'hero_low', 'lonely_high', 'silhouette'];
@@ -104,7 +99,7 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
         <div className="mx-auto flex h-14 max-w-[1536px] items-center gap-5 px-5">
           <span className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{name}</span>
           <nav className="ml-4 hidden items-center gap-5 text-sm text-dim md:flex">
-            {([['works', TEXT.navWorks], ['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles]] as const).map(([id, x]) => (
+            {([['works', TEXT.navWorks], ['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles]] as const).filter(([id]) => id !== 'works' || !!works?.length).map(([id, x]) => (
               <button key={id} type="button" onClick={go(id)} className="hover:text-ink">{s(x)}</button>
             ))}
           </nav>
@@ -144,22 +139,18 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
         </div>
       </section>
 
-      <section id="works" className="scroll-mt-16 border-y border-line bg-panel">
-        <div className="mx-auto max-w-[1536px] px-5 py-16">
-        <h2 className={title}>{s(TEXT.worksTitle)}</h2>
-        <p className={lead}>{s(TEXT.worksLead)}</p>
-        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {works?.length
-            ? works.slice(0, 8).map((k) => <li key={k.id}><WorkCard work={k} same={same} /></li>)
-            : works && WORKS.map((k) => (
-              <li key={k.film} className="overflow-hidden rounded-2xl border border-line bg-card">
-                <Film film={k.film} poster={k.poster} className="aspect-video" />
-                <p className="px-4 py-3 text-sm text-dim">“{s(k.idea)}”</p>
-              </li>
-            ))}
-        </ul>
-        </div>
-      </section>
+      {/* Films the people who run the service chose to show. With none chosen, the part is left out. */}
+      {!!works?.length && (
+        <section id="works" className="scroll-mt-16 border-y border-line bg-panel">
+          <div className="mx-auto max-w-[1536px] px-5 py-16">
+            <h2 className={title}>{s(TEXT.worksTitle)}</h2>
+            <p className={lead}>{s(TEXT.worksLead)}</p>
+            <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {works.slice(0, 8).map((k) => <li key={k.id}><WorkCard work={k} same={same} /></li>)}
+            </ul>
+          </div>
+        </section>
+      )}
 
       <section id="how" className="mx-auto max-w-[1536px] scroll-mt-16 px-5 py-16">
         <h2 className={title}>{s(TEXT.howTitle)}</h2>
