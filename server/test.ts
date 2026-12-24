@@ -1397,3 +1397,27 @@ test('away from the office an admin account does not sign in and a kept session 
   assert.equal((await call('198.51.100.9', 'POST', '/api/session', { email: 'maker@dev.local' })).status, 200);
   assert.equal((await call('198.51.100.9', 'GET', '/api/projects')).status, 200);
 });
+
+test('the dashboard counts each day once, and shows each level its own half', async () => {
+  const s = setup({ polls: 1 }, { admins: ['boss@dev.local'] });
+  await s.signIn('maker@dev.local', 5_000_000);
+  await drive(s, 'script');
+  await s.db.run("insert into video_payments (id, session, user_id, amount, refunded, created_at) select 'pi_1', 'cs_1', id, 10000000, 2000000, ? from video_users where email = 'maker@dev.local'", new Date().toISOString());
+  await s.db.run("insert into video_spend (at, what, model, micro) values (?, 'script', 'm-one', 30000)", new Date().toISOString());
+  await s.signIn('boss@dev.local');
+  await s.call('POST', '/api/admin/admins', { email: 'ops@dev.local', level: 'ops' });
+  await s.call('POST', '/api/admin/admins', { email: 'money@dev.local', level: 'finance' });
+  const all = (await s.call('GET', '/api/admin/dashboard?days=7')).data;
+  assert.equal(all.rows.length, 7);
+  const today = all.rows.at(-1);
+  assert.deepEqual([today.joined, today.active, today['jobs.text'], today.income, today.cost, today.used > 0], [2, 1, 1, 8_000_000, 30_000, true]);
+  assert.deepEqual(all.rows[0], { day: all.rows[0].day });
+  assert.deepEqual([all.byModel[0].model, all.top[0].email, all.open.queued], ['m-one', 'maker@dev.local', 0]);
+  assert.equal((await s.call('GET', '/api/admin/dashboard?days=5')).data.rows.length, 30);
+  await s.signIn('ops@dev.local');
+  const ops = (await s.call('GET', '/api/admin/dashboard')).data;
+  assert.deepEqual([ops.people, ops.money, ops.rows.at(-1).income, ops.byModel, ops.rows.at(-1).active], [true, false, undefined, undefined, 1]);
+  await s.signIn('money@dev.local');
+  const fin = (await s.call('GET', '/api/admin/dashboard')).data;
+  assert.deepEqual([fin.people, fin.money, fin.rows.at(-1).income, fin.rows.at(-1).joined, fin.failed], [false, true, 8_000_000, undefined, undefined]);
+});

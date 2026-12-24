@@ -46,6 +46,7 @@ export async function levelOf(deps: Deps, email: string): Promise<Level | null> 
  */
 const MAY: Record<string, { read: Level[]; write: Level[] }> = {
   overview: { read: LEVELS, write: [] },
+  dashboard: { read: LEVELS, write: [] },
   users: { read: LEVELS, write: ['super', 'finance'] },
   projects: { read: ['super', 'ops'], write: [] },
   jobs: { read: ['super', 'ops'], write: ['super', 'ops'] },
@@ -70,6 +71,43 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
   if (!may || !(get ? may.read : post ? may.write : []).includes(who.level)) throw new Problem('not_allowed', 403);
   // Every change is written down before it is made: who, at which level, what, and with which values.
   if (post) await db.run('insert into video_admin_log (at, email, level, action, detail) values (?, ?, ?, ?, ?)', now.toISOString(), who.email, who.level, path, JSON.stringify(body).slice(0, 500));
+
+  // The dashboard: one row per day (days as they are in Japan), plus what is going on now. Operations get the
+  // people and the work, finance the money, a super both.
+  if (get && path === 'dashboard') {
+    const days = [7, 30, 90].includes(Number(query.get('days'))) ? Number(query.get('days')) : 30;
+    const DAY = `substr(datetime(%, '+9 hours'), 1, 10)`;
+    const day = (col: string) => DAY.replace('%', col);
+    const today = new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+    const first = new Date(Date.parse(today) - (days - 1) * 86400_000).toISOString().slice(0, 10);
+    const since = new Date(Date.parse(first) - 9 * 3600_000).toISOString();
+    const people = who.level !== 'finance';
+    const money = who.level !== 'ops';
+    const rows: Record<string, Record<string, number>> = {};
+    for (let i = 0; i < days; i++) rows[new Date(Date.parse(first) + i * 86400_000).toISOString().slice(0, 10)] = {};
+    const put = (list: { day: string; n: number; k?: string }[], name: string) => { for (const r of list) if (rows[r.day]) rows[r.day]![r.k ? name + '.' + r.k : name] = (rows[r.day]![r.k ? name + '.' + r.k : name] ?? 0) + Number(r.n); };
+    const out: Record<string, unknown> = { days, people, money };
+    if (people) {
+      put(await db.all(`select ${day('created_at')} day, count(*) n from video_users where created_at >= ? group by 1`, since), 'joined');
+      put(await db.all(`select ${day('created_at')} day, count(distinct user_id) n from video_jobs where created_at >= ? group by 1`, since), 'active');
+      const jobs = await db.all<{ day: string; kind: string; status: string; n: number }>(`select ${day('j.created_at')} day, n.kind, j.status, count(*) n from video_jobs j join video_nodes n on n.id = j.node_id where j.created_at >= ? group by 1, 2, 3`, since);
+      put(jobs.map((j) => ({ day: j.day, n: j.n, k: j.status === 'failed' ? 'failed' : (CAPABILITY[j.kind] ?? 'other') })), 'jobs');
+      out.open = { queued: (await db.get<{ n: number }>(`select count(*) n from video_jobs where status = 'queued'`))?.n ?? 0, running: (await db.get<{ n: number }>(`select count(*) n from video_jobs where status = 'running'`))?.n ?? 0 };
+      out.users = (await db.get<{ n: number }>('select count(*) n from video_users'))?.n ?? 0;
+      out.failed = await db.all(`select j.id, j.error, j.done_at, n.kind, p.id project_id, p.title project, u.email from video_jobs j join video_nodes n on n.id = j.node_id join video_projects p on p.id = n.project_id join video_users u on u.id = j.user_id
+        where j.status = 'failed' order by j.done_at desc limit 10`);
+    }
+    if (money) {
+      put(await db.all(`select ${day('created_at')} day, sum(amount - refunded) n from video_payments where created_at >= ? group by 1`, since), 'income');
+      put(await db.all(`select ${day('created_at')} day, -sum(amount) n from video_ledger where kind = 'charge' and created_at >= ? group by 1`, since), 'used');
+      put(await db.all(`select ${day('at')} day, sum(micro) n from video_spend where at >= ? group by 1`, since), 'cost');
+      out.byModel = await db.all('select model, count(*) calls, sum(micro) micro from video_spend where at >= ? group by model order by micro desc', since);
+      out.top = await db.all(`select u.id, u.email, -sum(l.amount) used from video_ledger l join video_users u on u.id = l.user_id where l.kind = 'charge' and l.created_at >= ? group by u.id, u.email order by used desc limit 10`, since);
+      out.spend = deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null;
+    }
+    out.rows = Object.entries(rows).map(([d, v]) => ({ day: d, ...v }));
+    return out;
+  }
 
   if (get && path === 'admins') {
     return { supers: deps.admins ?? [], others: await db.all('select email, level, added_by, added_at from video_admins order by added_at'), ips: deps.adminIps ?? [] };
