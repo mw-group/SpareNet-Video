@@ -6,7 +6,7 @@ import type { Db } from './db.ts';
 import { admin } from './admin.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
-import { ASPECTS, Problem, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 
@@ -154,6 +154,12 @@ async function route(req: Request, deps: Deps): Promise<Response> {
 
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/refresh$/))) {
     return json(await refresh(deps, user.id, m[1], (await body()).stop === true));
+  }
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/auto$/))) {
+    return json(await autopilot(deps, user.id, m[1], (await body()).stop === true));
+  }
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/copy$/))) {
+    return json(await copyProject(deps, user.id, m[1], await body()));
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/chat$/))) {
     await chat(deps, user.id, m[1], String((await body()).text ?? ''));

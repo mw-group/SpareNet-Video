@@ -1031,3 +1031,76 @@ test('a script is planned like a director would, checked against the rules of th
   const final = buildAsk('final', 'final', { idea: '', style: '', aspect: '16:9', seconds: 10 }, script.version.data, new Map(), { refs: 0, seconds: 0 });
   assert.deepEqual((final.input as any).cuts.map((c: any) => !!c.fade), script.version.data.shots.map((_: any, i: number) => i === 0));
 });
+
+test('a project handed over is finished without a single confirmation, and stops when the credits run out', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 5000);
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  const look = async (p = id) => (await s.call('GET', '/api/projects/' + p)).data;
+  let v = await look();
+  assert.equal(v.auto.on, false);
+  assert.ok(v.auto.cost > 0, 'a rough figure before there is a script');
+  assert.equal((await s.call('POST', `/api/projects/${id}/auto`, {})).data.on, true);
+  assert.equal((await look()).auto.on, true);
+  await s.work();
+  v = await look();
+  assert.deepEqual(v.nodes.map((n: any) => n.status).filter((x: string) => x !== 'confirmed'), []);
+  assert.ok(v.nodes.find((n: any) => n.kind === 'final').version.file);
+  assert.deepEqual([v.auto.on, v.auto.cost, v.auto.left], [false, 0, 0]);
+  assert.deepEqual(v.messages.filter((m: any) => m.code.startsWith('pilot_')).map((m: any) => m.code), ['pilot_started', 'pilot_done']);
+  assert.equal((await s.call('POST', `/api/projects/${id}/auto`, {})).data.error, 'nothing_left');
+
+  // Started with the project, stopped by hand: what is with a model comes back and waits.
+  const two = (await s.call('POST', '/api/projects', { idea: 'a dog learns to swim', seconds: 10, auto: true })).data.id;
+  assert.equal((await look(two)).auto.on, true);
+  await s.call('POST', `/api/projects/${two}/auto`, { stop: true });
+  await s.work();
+  v = await look(two);
+  assert.equal(v.auto.on, false);
+  assert.equal(v.nodes[0].status, 'review');
+
+  const poor = setup();
+  await poor.signIn('p@dev.local', 60);
+  const pid = (await poor.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20, auto: true })).data.id;
+  await poor.work();
+  const pv = (await poor.call('GET', '/api/projects/' + pid)).data;
+  assert.equal(pv.auto.on, false);
+  assert.deepEqual(pv.messages.filter((m: any) => m.code === 'pilot_stopped').map((m: any) => m.detail.reason), ['no_credit']);
+  assert.ok(pv.balance.balance >= 0);
+});
+
+test('a project is copied whole or with its setting only, at no charge, and the two go their own ways', async () => {
+  const s = setup();
+  await s.signIn('a@dev.local', 5000);
+  const id = await drive(s, 'final');
+  const look = async (p: string) => (await s.call('GET', '/api/projects/' + p)).data;
+  const before = await look(id);
+  const copy = (await s.call('POST', `/api/projects/${id}/copy`, { title: 'second' })).data.id;
+  let c = await look(copy);
+  assert.equal(c.project.title, 'second');
+  assert.equal(c.balance.balance, before.balance.balance);
+  const shape = (v: any) => v.nodes.map((n: any) => [n.key, n.status, n.version?.file ?? null, [...n.needs].sort()]);
+  assert.deepEqual(shape(c), shape(before));
+  assert.ok(c.nodes.every((n: any) => n.versions === 1 && !before.nodes.some((b: any) => b.id === n.id)));
+  assert.equal(c.stage.state, 'done');
+
+  // A change in the copy leaves the original alone, and only what is built on the change goes out of date.
+  const design = c.nodes.find((n: any) => n.key === 'char:c1:design');
+  await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'red scarf' });
+  await s.work();
+  c = await look(copy);
+  assert.ok(c.nodes.some((n: any) => n.status === 'stale'));
+  assert.ok(c.nodes.some((n: any) => n.status === 'confirmed' && n.kind === 'scene_main'));
+  assert.deepEqual((await look(id)).nodes.map((n: any) => n.status).filter((x: string) => x !== 'confirmed'), []);
+
+  const set = (await s.call('POST', `/api/projects/${id}/copy`, { only: 'setting' })).data.id;
+  const v = await look(set);
+  assert.deepEqual(v.nodes.filter((n: any) => ['script', 'characters', 'scenes'].includes(n.step)).map((n: any) => n.status).filter((x: string) => x !== 'confirmed'), []);
+  assert.deepEqual([...new Set(v.nodes.filter((n: any) => n.step === 'storyboard').map((n: any) => n.status))], ['ready']);
+  assert.ok(v.nodes.filter((n: any) => n.step === 'videos').every((n: any) => n.status === 'waiting' && !n.version));
+  assert.equal(v.nodes.length, before.nodes.length);
+
+  const other = setup();
+  await other.signIn('b@dev.local');
+  assert.equal((await s.call('POST', '/api/projects/00000000-0000-0000-0000-000000000000/copy', {})).status, 404);
+});

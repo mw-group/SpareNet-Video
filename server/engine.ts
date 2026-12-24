@@ -99,6 +99,7 @@ export async function createProject(env: Env, user: string, input: { idea?: unkn
   await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, idea.slice(0, 40), idea, style || 'animation', aspect, seconds, at(env));
   await env.db.run(`insert into video_nodes (id, project_id, step, kind, key, title, status, sort) values (?, ?, 'script', 'script', ?, '', 'ready', 0)`, id(), project, SCRIPT_KEY);
   await say(env, project, 'system', 'created');
+  if ((input as { auto?: unknown }).auto === true) await autopilot(env, user, project);
   return project;
 }
 
@@ -265,6 +266,13 @@ async function reconcile(env: Env, project: string, script: Script) {
 }
 
 /** Takes a node away with everything kept about it. Credits set aside for work still open go back. */
+/** Takes a whole project away. Only for a copy that could not be finished. */
+async function dropProject(env: Env, project: string) {
+  for (const n of await nodesOf(env, project)) await drop(env, n);
+  for (const table of ['video_messages', 'video_pilot']) await env.db.run(`delete from ${table} where project_id = ?`, project);
+  await env.db.run('delete from video_projects where id = ?', project);
+}
+
 async function drop(env: Env, n: NodeRow) {
   for (const j of await env.db.all<JobRow>(`select * from video_jobs where node_id = ? and status in ('queued', 'running')`, n.id)) await release(env.db, j.user_id, j.held, j.id, at(env));
   await env.db.run('delete from video_deps where node_id = ? or on_id = ?', n.id, n.id);
@@ -502,6 +510,7 @@ async function fail(env: Env, job: JobRow, node: NodeRow, error: string) {
   await env.db.run('update video_nodes set status = ?, error = ? where id = ?', node.version_id ? 'review' : 'failed', error, node.id);
   await say(env, node.project_id, 'system', 'node_failed', { node: node.key, kind: node.kind, title: node.title, error });
   await stopRefresh(env, node.project_id, 'failed');
+  await stopPilot(env, node.project_id, 'failed');
 }
 
 /**
@@ -571,7 +580,7 @@ export async function tick(env: Env): Promise<number> {
     const busy = await env.db.get<{ n: number }>(`select count(*) n from video_nodes where project_id = ? and step = ? and status in ('queued', 'running')`, project, step);
     if (!busy?.n) await say(env, project, 'system', 'step_idle', { step });
   }
-  return open + (await advance(env));
+  return open + (await advance(env)) + (await pilot(env));
 }
 
 /**
@@ -837,7 +846,8 @@ export async function view(env: Env, user: string, projectId: string) {
   // What a director's assistant would point out in the script as it stands.
   const script = await scriptOf(env, projectId);
   const advice = script ? review(script, project.seconds) : [];
-  return { refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
+  const auto = { on: !!(await env.db.get('select 1 from video_pilot where project_id = ?', projectId)), cost: await pilotCost(env, project, nodes), left: (await pilotNodes(env, nodes)).filter((n) => n.status !== 'confirmed').length };
+  return { auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {
@@ -1145,4 +1155,153 @@ export async function retakes(env: Env, user: string, nodeId: string): Promise<{
   }
   const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
   return { takes: (Array.isArray(takes) ? takes : []).filter((t) => t && craftOk(t) && t.size && t.angle && t.move).slice(0, 3).map((t) => ({ size: t.size, angle: t.angle, move: t.move, camera: text(t.camera, 300), why: text(t.why, 300) })) };
+}
+
+/** The nodes a hands-off run takes care of: everything but notes and pictures or clips of the user's own that nothing is built on. */
+async function pilotNodes(env: Env, nodes: NodeRow[]): Promise<NodeRow[]> {
+  if (!nodes.length) return [];
+  const used = new Set((await env.db.all<{ on_id: string }>('select d.on_id from video_deps d join video_nodes n on n.id = d.node_id where n.project_id = ?', nodes[0].project_id)).map((d) => d.on_id));
+  return nodes.filter((n) => n.kind !== 'note' && (!isFree(n) || used.has(n.id)));
+}
+
+/** About what finishing the project from where it stands costs: exact once the script has set the nodes, a rough figure before. */
+async function pilotCost(env: Env, project: ProjectRow, nodes: NodeRow[]): Promise<number> {
+  const script = nodes.find((n) => n.key === SCRIPT_KEY);
+  if (script && script.status !== 'confirmed' && nodes.filter((n) => !isFree(n)).length === 1) {
+    const whole = await estimate(env, project.seconds);
+    const made = script.status === 'review' || script.status === 'queued' || script.status === 'running';
+    return made ? whole - (await priceOf(env, 'script', { capability: CAPABILITY.script, task: 'script', prompt: '', refs: [] })) : whole;
+  }
+  let sum = 0;
+  for (const n of await pilotNodes(env, nodes)) {
+    if (!['ready', 'waiting', 'failed', 'stale'].includes(n.status)) continue;
+    try { sum += (await prepare(env, n, project, '')).cost; } catch { /* priced when it starts */ }
+  }
+  return sum;
+}
+
+async function stopPilot(env: Env, project: string, reason: string) {
+  if (!(await env.db.run('delete from video_pilot where project_id = ?', project))) return;
+  await say(env, project, 'system', 'pilot_stopped', { reason });
+}
+
+/**
+ * Hand the project over: from where it stands, every step is made and confirmed without asking, down to the
+ * finished film. What is confirmed already stays. Work that is with a model when the run is stopped still
+ * comes back, and then waits for the user like anything else.
+ */
+export async function autopilot(env: Env, user: string, projectId: string, stop = false): Promise<{ on: boolean; cost: number }> {
+  const project = await projectOf(env, user, projectId);
+  if (stop) { await stopPilot(env, projectId, 'user'); return { on: false, cost: 0 }; }
+  const nodes = await nodesOf(env, projectId);
+  if ((await pilotNodes(env, nodes)).every((n) => n.status === 'confirmed')) throw new Problem('nothing_left', 409);
+  const cost = await pilotCost(env, project, nodes);
+  if (await env.db.get('select 1 from video_pilot where project_id = ?', projectId)) return { on: true, cost };
+  await env.db.run('insert into video_pilot (project_id) values (?)', projectId);
+  await say(env, projectId, 'user', 'pilot_started', { cost });
+  await pilot(env);
+  return { on: true, cost };
+}
+
+/** One round for every project that is being finished hands-off. Returns how many such runs are still going. */
+async function pilot(env: Env): Promise<number> {
+  const runs = await env.db.all<{ project_id: string; user_id: string }>('select a.project_id, p.user_id from video_pilot a join video_projects p on p.id = a.project_id');
+  let going = 0;
+  for (const r of runs) {
+    // Whatever came back is taken as it is. A confirmed script brings new nodes, so the list is read again each time.
+    for (let guard = 0; guard < 1000; guard++) {
+      const back = (await pilotNodes(env, await nodesOf(env, r.project_id))).find((n) => n.status === 'review' && n.version_id);
+      if (!back) break;
+      await confirm(env, back);
+      await settle(env, r.project_id);
+    }
+    const mine = await pilotNodes(env, await nodesOf(env, r.project_id));
+    const open = mine.filter((n) => n.status !== 'confirmed');
+    if (!open.length) {
+      await env.db.run('delete from video_pilot where project_id = ?', r.project_id);
+      await say(env, r.project_id, 'system', 'pilot_done');
+      continue;
+    }
+    let stopped = false;
+    for (const n of open) {
+      if (n.status !== 'ready' && n.status !== 'stale' && n.status !== 'failed') continue;
+      if (!(await needsOf(env, n.id)).every((d) => d.status === 'confirmed')) continue;
+      try {
+        await runNode(env, r.user_id, n.id, '', true);
+      } catch (e) {
+        if (!(e instanceof Problem)) throw e;
+        if (e.code === 'no_credit') { await stopPilot(env, r.project_id, 'no_credit'); stopped = true; break; }
+      }
+    }
+    if (!stopped) going += 1;
+  }
+  return going;
+}
+
+/** Kinds that make up a project's cast and places: what "the setting only" takes along, next to the script. */
+const SETTING_STEPS: Step[] = ['script', 'characters', 'scenes'];
+
+/**
+ * A second project that starts as this one stands: same script, pictures, clips and film, each node with the
+ * version it shows now. Nothing is made again, so nothing is charged. With only = 'setting' the copy takes the
+ * script, the characters and the places; the shots are there to be made anew.
+ */
+export async function copyProject(env: Env, user: string, projectId: string, input: { title?: unknown; only?: unknown }): Promise<{ id: string }> {
+  const from = await projectOf(env, user, projectId);
+  const setting = input.only === 'setting';
+  const title = (typeof input.title === 'string' && input.title.trim() ? input.title.trim() : from.title + ' 2').slice(0, 60);
+  const project = id();
+  await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, title, from.idea, from.style, from.aspect, from.seconds, at(env));
+  try {
+    const nodes = (await nodesOf(env, projectId)).filter((n) => !setting || (!isFree(n) && SETTING_STEPS.includes(n.step)));
+    const nodeId = new Map(nodes.map((n) => [n.id, id()]));
+    const versions = new Map<string, VersionRow>();
+    for (const n of nodes) {
+      const v = n.version_id ? await env.db.get<VersionRow>('select * from video_versions where id = ?', n.version_id) : undefined;
+      if (v) versions.set(n.id, v);
+    }
+    const versionId = new Map([...versions.values()].map((v) => [v.id, id()]));
+    for (const n of nodes) {
+      const v = versions.get(n.id);
+      // Work that is with a model stays with the original; the copy has what was there before it.
+      const status: Status = n.status === 'queued' || n.status === 'running' ? (v ? 'review' : 'ready') : n.status;
+      await env.db.run('insert into video_nodes (id, project_id, step, kind, key, title, status, version_id, sort, error) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        nodeId.get(n.id)!, project, n.step, n.kind, n.key, n.title, status, null, n.sort, status === n.status ? n.error : null);
+    }
+    for (const n of nodes) {
+      const v = versions.get(n.id);
+      if (!v) continue;
+      // Which version of what it was made from: the same, under the copy's own names. Other entries are kept as they are.
+      const uses: Record<string, string> = {};
+      for (const [k, x] of Object.entries(JSON.parse(v.uses) as Record<string, string>)) {
+        if (nodeId.has(k)) uses[nodeId.get(k)!] = versionId.get(x) ?? x;
+        else if (k.startsWith('_')) uses[k] = x;
+      }
+      await env.db.run('insert into video_versions (id, node_id, n, data, file, mime, uses, model, cost, note, created_at) values (?, ?, 1, ?, ?, ?, ?, ?, 0, ?, ?)',
+        versionId.get(v.id)!, nodeId.get(n.id)!, v.data, v.file, v.mime, JSON.stringify(uses), v.model, v.note, v.created_at);
+      await env.db.run('update video_nodes set version_id = ? where id = ?', versionId.get(v.id)!, nodeId.get(n.id)!);
+    }
+    const inCopy = nodes.map((n) => n.id);
+    const each = async <T extends { node_id: string }>(table: string, write: (row: T, to: string) => Promise<unknown>) => {
+      for (const old of inCopy) for (const row of await env.db.all<T>(`select * from ${table} where node_id = ? order by rowid`, old)) await write(row, nodeId.get(old)!);
+    };
+    await each<{ node_id: string; on_id: string }>('video_deps', async (d, to) => { if (nodeId.has(d.on_id)) await env.db.run('insert or ignore into video_deps (node_id, on_id) values (?, ?)', to, nodeId.get(d.on_id)!); });
+    await each<{ node_id: string; x: number; y: number }>('video_layout', (l, to) => env.db.run('insert into video_layout (node_id, x, y) values (?, ?, ?)', to, l.x, l.y));
+    await each<{ node_id: string; status: string }>('video_was', (w, to) => env.db.run('insert into video_was (node_id, status) values (?, ?)', to, w.status));
+    await each<{ node_id: string; file: string; prompt: string; exact: number }>('video_own', (o, to) => env.db.run('insert into video_own (node_id, file, prompt, exact) values (?, ?, ?, ?)', to, o.file, o.prompt, o.exact));
+    await each<{ node_id: string; prompt: string; seconds: number }>('video_free', (f, to) => env.db.run('insert into video_free (node_id, prompt, seconds) values (?, ?, ?)', to, f.prompt, f.seconds));
+    await each<{ node_id: string; after: string }>('video_extra', (e, to) => env.db.run('insert into video_extra (node_id, after) values (?, ?)', to, e.after));
+    if (setting) {
+      // The shots and what follows them come back as nodes still to be made.
+      const script = nodes.find((n) => n.key === SCRIPT_KEY);
+      const now = script?.status === 'confirmed' ? await scriptOf(env, project) : null;
+      if (now) await reconcile(env, project, now);
+    }
+    await settle(env, project);
+    await say(env, project, 'system', 'copied', { from: from.title, setting });
+  } catch (e) {
+    await dropProject(env, project);
+    throw e;
+  }
+  return { id: project };
 }

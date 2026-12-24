@@ -138,6 +138,12 @@ create table if not exists video_auto (
   node_id text primary key references video_nodes(id)
 );
 
+-- Projects the user handed over to be finished without asking: every step is started as soon as it can
+-- start and confirmed as soon as it comes back, until the film is there or something stops the run.
+create table if not exists video_pilot (
+  project_id text primary key references video_projects(id)
+);
+
 -- What a node was (to confirm, or confirmed) before it went out of date, so that it can go back to that
 -- when it turns out that nothing it was made from has changed after all.
 create table if not exists video_was (
