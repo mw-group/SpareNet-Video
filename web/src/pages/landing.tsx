@@ -118,7 +118,7 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
             ))}
           </nav>
           <div className="flex-1" />
-          <div className="hidden sm:block">{langs}</div>
+          {langs}
 {!signed && <button type="button" onClick={enter} className="text-sm text-dim hover:text-ink">{s(TEXT.signIn)}</button>}
           <button type="button" onClick={enter} className={cx('inline-flex h-9 items-center rounded-full px-4 text-sm font-semibold text-white hover:brightness-110', GRADIENT)}>{s(signed ? TEXT.workspace : TEXT.start)}</button>
         </div>
@@ -273,7 +273,6 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
           <div className="flex-1" />
           <span>{s(TEXT.terms)}</span>
           <span>{s(TEXT.privacy)}</span>
-          <div className="sm:hidden">{langs}</div>
         </div>
       </footer>
     </div>

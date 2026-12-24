@@ -1,14 +1,15 @@
-import { BadgeCheck, Clapperboard, Coins, FolderOpen, Globe, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
+import { BadgeCheck, Clapperboard, Coins, FolderOpen, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { ApiError, api, type Config, type Me } from './api';
-import { LANGS, setLang, useT, type Key, type T } from './i18n';
+import { useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { Landing } from './pages/landing';
 import { ListPage, ProjectsPage } from './pages/list';
 import { CreditsPage, LibraryPage, TechniquesPage, TemplatesPage } from './pages/more';
 import { ProjectPage } from './pages/project';
+import { LangMenu } from './lang-menu';
 import { Link, Router, match, navigate, useLocationKey, usePath } from './router';
 import { Button, Modal, cx, inputClass } from './ui';
 
@@ -72,7 +73,7 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
 }
 
 function App() {
-  const { t, lang } = useT();
+  const { t } = useT();
   const path = usePath();
   const place = useLocationKey();
   const [me, setMe] = useState<Me | null>(null);
@@ -84,13 +85,7 @@ function App() {
   if (!me || !config) return null;
 
   const project = match('/p/:id', path);
-  const langs = (
-    <div className="flex rounded-full bg-soft p-0.5">
-      {LANGS.map((l) => (
-        <button key={l.id} type="button" onClick={() => setLang(l.id)} className={'h-7 flex-1 rounded-full px-2.5 text-xs ' + (lang === l.id ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{l.label}</button>
-      ))}
-    </div>
-  );
+  const langs = <LangMenu />;
   // The front page is the site's first address for everyone; signed in, it leads on to the workspace.
   if (path === '/' && me.user) return <Landing name={t('app.name')} langs={langs} signed enter={() => navigate('/new')} />;
   if (!me.user) {
@@ -111,7 +106,7 @@ function App() {
   return (
     <div className="flex h-full">
       {/* A project's page is all canvas: no menu there. */}
-      {!project && <Side me={me} config={config} path={path} langs={langs} reload={load} />}
+      {!project && <Side me={me} config={config} path={path} reload={load} />}
       <main className="min-h-0 min-w-0 flex-1">
         {me.admin && path.startsWith('/admin') ? <AdminPage />
           : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} retake={!!config.retake} />
@@ -130,8 +125,8 @@ function App() {
  * The menu down the left side: where one can go, and at the foot the credits, the language and the way out.
  * It can be folded to a strip of icons.
  */
-function Side({ me, config, path, langs, reload }: { me: Me; config: Config; path: string; langs: ReactNode; reload: () => void }) {
-  const { t, lang } = useT();
+function Side({ me, config, path, reload }: { me: Me; config: Config; path: string; reload: () => void }) {
+  const { t } = useT();
   const [folded, setFolded] = useState(() => localStorage.getItem('video.menu') === 'folded');
   const small = folded;
   const fold = () => setFolded((f) => { localStorage.setItem('video.menu', f ? 'open' : 'folded'); return !f; });
@@ -139,7 +134,6 @@ function Side({ me, config, path, langs, reload }: { me: Me; config: Config; pat
   const item = (to: string, icon: ReactNode, label: string, on = false) => (
     <Link key={label} to={to} title={small ? label : undefined} className={cx(row, on ? 'bg-pri-s text-ink' : 'text-dim hover:bg-soft hover:text-ink')}><span className={on ? 'text-pri' : ''}>{icon}</span>{!small && <span className="truncate">{label}</span>}</Link>
   );
-  const next = LANGS[(LANGS.findIndex((l) => l.id === lang) + 1) % LANGS.length];
   return (
     <nav aria-label={t('nav.menu')} className={cx('flex shrink-0 flex-col gap-1 border-r border-line bg-panel py-3 transition-[width]', small ? 'w-[60px] items-center px-2.5' : 'w-56 px-3')}>
       <div className={cx('mb-2 flex h-10 items-center', small ? 'justify-center' : 'gap-2 px-1')}>
@@ -163,9 +157,7 @@ function Side({ me, config, path, langs, reload }: { me: Me; config: Config; pat
             {config.devLogin && <Button size="sm" className="mt-2 w-full" onClick={() => void api('/dev/topup', { amount: 1000 }).then(reload)}>{t('app.testCredits')}</Button>}
           </div>
         ))}
-      {small
-        ? <button type="button" onClick={() => setLang(next.id)} title={`${LANGS.find((l) => l.id === lang)?.label} → ${next.label}`} aria-label={`${LANGS.find((l) => l.id === lang)?.label} → ${next.label}`} className={cx(row, 'text-dim hover:bg-soft hover:text-ink')}><Globe size={17} /></button>
-        : <div className="mt-2">{langs}</div>}
+      <div className={small ? 'flex h-10 items-center justify-center' : ''}><LangMenu up label={!small} /></div>
       {me.admin && item('/admin', <ShieldCheck size={17} />, t('app.admin'), path.startsWith('/admin'))}
       <button type="button" onClick={() => void api('/session', undefined, 'DELETE').then(reload)} title={small ? t('app.signOut') : undefined} aria-label={t('app.signOut')} className={cx(row, 'text-dim hover:bg-soft hover:text-ink')}><LogOut size={17} />{!small && <span className="min-w-0 flex-1 truncate text-left">{t('app.signOut')}</span>}</button>
       {!small && <div className="truncate px-3 text-[11px] text-mute">{me.user?.email}</div>}

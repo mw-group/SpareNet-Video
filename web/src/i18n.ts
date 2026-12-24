@@ -330,6 +330,8 @@ const TEXTS = {
   'admin.worksHide': { ja: '掲載しない', zh: '不展示', en: 'Do not show' },
   'admin.worksOpen': { ja: 'プロジェクトを見る', zh: '查看项目', en: 'Open project' },
   'err.no_film': { ja: '完成した動画を確定してから公開できます。', zh: '成片确认后才能发布。', en: 'Confirm the finished film first.' },
+  'lang.choose': { ja: '言語', zh: '语言', en: 'Language' },
+  'work.open': { ja: '再生する', zh: '播放', en: 'Play' },
   'nav.menu': { ja: 'メニュー', zh: '菜单', en: 'Menu' },
   'nav.new': { ja: '新しく作る', zh: '新建', en: 'New film' },
   'nav.projects': { ja: 'プロジェクト', zh: '我的项目', en: 'My projects' },
