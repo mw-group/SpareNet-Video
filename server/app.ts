@@ -3,7 +3,7 @@
 // This file has no Node imports.
 
 import type { Db } from './db.ts';
-import { admin } from './admin.ts';
+import { admin, levelOf, sees } from './admin.ts';
 import { blueprint, publish, works } from './works.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
@@ -21,6 +21,8 @@ export interface Deps extends Env {
   devLogin?: boolean;
   /** E-mail addresses of the people who run the service. Only they reach /api/admin/. */
   admins?: string[];
+  /** The addresses the people who run the service must come from. Empty or missing: from anywhere. */
+  adminIps?: string[];
   /** The models each kind of work can go to, by name. The first one is used unless another is chosen in the admin pages. */
   choices?: Partial<Record<Capability, Record<string, Adapter>>>;
   /** What the service itself has paid the model companies and the most it may pay, in millionths of a US dollar. */
@@ -98,6 +100,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const url = new URL(req.url);
+  const fromOffice = !deps.adminIps?.length || deps.adminIps.includes(req.headers.get('cf-connecting-ip') ?? '');
   const path = url.pathname.replace(/\/+$/, '');
   const post = req.method === 'POST';
   const get = req.method === 'GET';
@@ -134,6 +137,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     const b = await body();
     if (deps.devLogin && typeof b.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(b.email)) {
       const email = b.email.toLowerCase();
+      if ((await levelOf(deps, email)) && !fromOffice) throw new Problem('admin_place', 403);
       const old = await db.get<{ id: string }>('select id from video_users where email = ?', email);
       return signIn(db, { id: old?.id ?? 'dev-' + crypto.randomUUID(), email, name: email.split('@')[0] }, 'dev', now, req.url.startsWith('https:'));
     }
@@ -141,6 +145,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
       if (!deps.verifyAccount) throw new Problem('no_accounts', 501);
       const who = await deps.verifyAccount(b.token);
       if (!who) throw new Problem('bad_token', 401);
+      if ((await levelOf(deps, who.email)) && !fromOffice) throw new Problem('admin_place', 403);
       return signIn(db, { id: who.id, email: who.email, name: who.name }, who.by ?? '', now, req.url.startsWith('https:'));
     }
     throw new Problem('bad_request');
@@ -150,9 +155,14 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
   }
 
-  const user = await userOf(db, req, now);
-  const isAdmin = !!user && !!deps.admins?.includes(user.email.toLowerCase());
-  if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null, admin: isAdmin, pay: !!deps.stripe });
+  const signed = await userOf(db, req, now);
+  const level = signed ? await levelOf(deps, signed.email) : null;
+  // A person who runs the service is only that person at the office: from anywhere else the session counts for nothing.
+  const user = level && !fromOffice ? null : signed;
+  if (get && path === '/api/me') {
+    if (!user) return json({ user: null, balance: null, away: !!signed });
+    return json({ user, balance: level ? null : await balanceOf(db, user.id), admin: !!level, level, sees: level ? sees(level) : [], pay: !!deps.stripe });
+  }
   if (!user) throw new Problem('sign_in', 401);
   if (get && path === '/api/credits') return json(await credits(db, user.id));
   if (get && path === '/api/library') return json({ items: await library(db, user.id) });
@@ -223,9 +233,11 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
 
   if (path.startsWith('/api/admin/')) {
-    if (!isAdmin) throw new Problem('not_found', 404);
-    return json(await admin(deps, req.method, path.slice('/api/admin/'.length), url.searchParams, post ? await body() : {}));
+    if (!level) throw new Problem('not_found', 404);
+    return json(await admin(deps, { email: user.email.toLowerCase(), level }, req.method, path.slice('/api/admin/'.length), url.searchParams, post ? await body() : {}));
   }
+  // The people who run the service do not make films with that account: it manages, nothing else.
+  if (level) throw new Problem('admin_manages', 403);
 
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
   if (get && path === '/api/estimate') return json({ cost: await estimate(deps, Number(url.searchParams.get('seconds'))) });

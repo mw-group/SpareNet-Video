@@ -26,6 +26,25 @@ create table if not exists video_profiles (
   updated_at text not null
 );
 
+-- The people who run the service besides the ones named in the configuration (those are the highest level
+-- and are never kept here). level: ops | finance.
+create table if not exists video_admins (
+  email text primary key,
+  level text not null,
+  added_by text not null,
+  added_at text not null
+);
+
+-- Everything a person who runs the service changed, in the order it happened. Never edited.
+create table if not exists video_admin_log (
+  id integer primary key autoincrement,
+  at text not null,
+  email text not null,
+  level text not null,
+  action text not null,
+  detail text not null default ''
+);
+
 create table if not exists video_sessions (
   token text primary key,
   user_id text not null references video_users(id),

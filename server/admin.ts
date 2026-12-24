@@ -28,12 +28,61 @@ export async function applyModels(deps: Deps): Promise<void> {
   }
 }
 
-export async function admin(deps: Deps, method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): Promise<unknown> {
+/** The three kinds of people who run the service. `super` is named in the configuration; the others are added by a super. */
+export type Level = 'super' | 'ops' | 'finance';
+export const LEVELS: Level[] = ['super', 'ops', 'finance'];
+
+/** Which level a signed-in address has, if any. */
+export async function levelOf(deps: Deps, email: string): Promise<Level | null> {
+  const e = email.toLowerCase();
+  if (deps.admins?.includes(e)) return 'super';
+  const row = await deps.db.get<{ level: string }>('select level from video_admins where email = ?', e);
+  return row && (row.level === 'ops' || row.level === 'finance') ? row.level : null;
+}
+
+/**
+ * Who may do what, by the first word of the path. Reading and changing are separate: operations look after
+ * people, work and shown films; finance looks after money; only a super touches prices, models and the staff.
+ */
+const MAY: Record<string, { read: Level[]; write: Level[] }> = {
+  overview: { read: LEVELS, write: [] },
+  users: { read: LEVELS, write: ['super', 'finance'] },
+  projects: { read: ['super', 'ops'], write: [] },
+  jobs: { read: ['super', 'ops'], write: ['super', 'ops'] },
+  works: { read: ['super', 'ops'], write: ['super', 'ops'] },
+  spend: { read: ['super', 'finance'], write: [] },
+  settings: { read: ['super'], write: [] },
+  prices: { read: [], write: ['super'] },
+  models: { read: [], write: ['super'] },
+  admins: { read: ['super'], write: ['super'] },
+  log: { read: ['super'], write: [] },
+};
+/** The parts of the admin pages a level can open. */
+export const sees = (level: Level) => Object.keys(MAY).filter((k) => MAY[k]!.read.includes(level));
+
+export async function admin(deps: Deps, who: { email: string; level: Level }, method: string, path: string, query: URLSearchParams, body: Record<string, unknown>): Promise<unknown> {
   const { db } = deps;
   const now = deps.now?.() ?? new Date();
   const get = method === 'GET';
   const post = method === 'POST';
   let m: RegExpMatchArray | null;
+  const may = MAY[path.split('/')[0] ?? ''];
+  if (!may || !(get ? may.read : post ? may.write : []).includes(who.level)) throw new Problem('not_allowed', 403);
+  // Every change is written down before it is made: who, at which level, what, and with which values.
+  if (post) await db.run('insert into video_admin_log (at, email, level, action, detail) values (?, ?, ?, ?, ?)', now.toISOString(), who.email, who.level, path, JSON.stringify(body).slice(0, 500));
+
+  if (get && path === 'admins') {
+    return { supers: deps.admins ?? [], others: await db.all('select email, level, added_by, added_at from video_admins order by added_at'), ips: deps.adminIps ?? [] };
+  }
+  if (post && path === 'admins') {
+    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || email.length > 120 || deps.admins?.includes(email)) throw new Problem('bad_email');
+    if (body.remove === true) { await db.run('delete from video_admins where email = ?', email); return { ok: true }; }
+    if (body.level !== 'ops' && body.level !== 'finance') throw new Problem('bad_level');
+    await db.run('insert into video_admins (email, level, added_by, added_at) values (?, ?, ?, ?) on conflict(email) do update set level = excluded.level, added_by = excluded.added_by, added_at = excluded.added_at', email, body.level, who.email, now.toISOString());
+    return { ok: true };
+  }
+  if (get && path === 'log') return { rows: await db.all('select id, at, email, level, action, detail from video_admin_log order by id desc limit 500') };
 
   if (get && path === 'overview') {
     const since = new Date(now.getTime() - 86400_000).toISOString();

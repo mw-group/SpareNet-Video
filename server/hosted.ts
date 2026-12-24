@@ -28,6 +28,8 @@ export interface Settings {
   VIDEO_SPEND_LIMIT_USD?: string;
   /** E-mail addresses of the people who run the service, separated by commas. */
   VIDEO_ADMINS?: string;
+  /** The addresses the people who run the service must come from, separated by commas. Empty: from anywhere. */
+  VIDEO_ADMIN_IPS?: string;
   /** Stripe: the secret key and the signing secret of our own endpoint. Without both there is no top-up. */
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
@@ -50,6 +52,7 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
     accounts: ACCOUNTS,
     verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key),
     admins: (s.VIDEO_ADMINS ?? '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean),
+    adminIps: (s.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean),
   };
 
   if (s.STRIPE_SECRET_KEY && s.STRIPE_WEBHOOK_SECRET) {

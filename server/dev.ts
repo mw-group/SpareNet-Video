@@ -42,6 +42,7 @@ function keyIn(file: string): () => string {
  *                              the first one named is used, the other stays a choice in the admin pages
  *   VIDEO_SPEND_LIMIT_USD=3    the most the paid models may cost in total; without it they are not used
  *   VIDEO_ADMINS=a@x.jp,b@x.jp who may open the admin pages (admin@dev.local when not set)
+ *   VIDEO_ADMIN_IPS=1.2.3.4    where those people must come from (anywhere when not set)
  * Which of the models a kind of work goes to can be switched in the admin pages; the stand-in is always one of the choices.
  */
 function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner; relook: Relook; see?: See; retake: Retake; choices: Partial<Record<Capability, Record<string, Adapter>>>; spend: Spend; admins: string[] } {
@@ -115,7 +116,7 @@ export async function devApi(file?: string) {
   const db = openLocal(path);
   const files = localFiles(db);
   const { adapters, planner, relook, see, retake, choices, spend, admins } = realOrFake(db, files, here);
-  const deps: Deps = { db, adapters, planner, relook, see, retake, choices, spend, admins, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+  const deps: Deps = { db, adapters, planner, relook, see, retake, choices, spend, admins, adminIps: (process.env.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean), files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
   // Top-up in development: a Stripe key file (a test-mode key) turns it on. Stripe cannot reach this machine,
   // so a payment is put in when the user comes back from the payment page; the signing secret is optional.

@@ -1338,3 +1338,62 @@ test('a person tells a little about themselves; the page also learns when they j
   const again = (await s.call('GET', '/api/me')).data.user;
   assert.deepEqual([again.about.city, again.about.role, again.about.joined, again.name], ['', 'creator', first.joined, 'Nao']);
 });
+
+test('the people who run the service come in three levels, only manage, and only from the office', async () => {
+  const s = setup({}, { admins: ['boss@dev.local'] });
+  await s.signIn('boss@dev.local');
+  const me = (await s.call('GET', '/api/me')).data;
+  assert.deepEqual([me.admin, me.level, me.balance], [true, 'super', null]);
+  // That account manages and does nothing else.
+  assert.deepEqual([(await s.call('POST', '/api/projects', { idea: 'a cat' })).data.error, (await s.call('GET', '/api/projects')).status], ['admin_manages', 403]);
+  // A super names the others; nobody can be given the highest level from the page, and the list refuses nonsense.
+  assert.equal((await s.call('POST', '/api/admin/admins', { email: 'Ops@dev.local', level: 'ops' })).status, 200);
+  assert.equal((await s.call('POST', '/api/admin/admins', { email: 'money@dev.local', level: 'finance' })).status, 200);
+  assert.equal((await s.call('POST', '/api/admin/admins', { email: 'x@dev.local', level: 'super' })).data.error, 'bad_level');
+  assert.equal((await s.call('POST', '/api/admin/admins', { email: 'boss@dev.local', level: 'ops' })).data.error, 'bad_email');
+  assert.deepEqual((await s.call('GET', '/api/admin/admins')).data.others.map((o: any) => [o.email, o.level, o.added_by]), [['ops@dev.local', 'ops', 'boss@dev.local'], ['money@dev.local', 'finance', 'boss@dev.local']]);
+  await s.signIn('maker@dev.local', 1_000_000);
+  const maker = (await s.call('GET', '/api/me')).data.user.id;
+  assert.equal((await s.call('GET', '/api/admin/overview')).status, 404);
+
+  await s.signIn('ops@dev.local');
+  assert.deepEqual([(await s.call('GET', '/api/me')).data.level, (await s.call('GET', '/api/admin/users')).status, (await s.call('GET', '/api/admin/jobs')).status], ['ops', 200, 200]);
+  for (const [method, path] of [['POST', `/api/admin/users/${maker}/credits`], ['GET', '/api/admin/settings'], ['POST', '/api/admin/prices'], ['GET', '/api/admin/spend'], ['GET', '/api/admin/admins'], ['POST', '/api/admin/admins'], ['GET', '/api/admin/log']] as const)
+    assert.deepEqual([path, (await s.call(method, path, method === 'POST' ? { amount: 5, note: 'gift', email: 'z@dev.local', level: 'ops' } : undefined)).data.error], [path, 'not_allowed']);
+
+  await s.signIn('money@dev.local');
+  assert.equal((await s.call('POST', `/api/admin/users/${maker}/credits`, { amount: 500_000, note: 'refund of a test' })).status, 200);
+  assert.deepEqual([(await s.call('GET', '/api/admin/spend')).status, (await s.call('GET', '/api/admin/jobs')).data.error, (await s.call('POST', '/api/admin/models', {})).data.error], [200, 'not_allowed', 'not_allowed']);
+
+  // What was changed is written down with who did it; refused tries are not.
+  await s.signIn('boss@dev.local');
+  const log = (await s.call('GET', '/api/admin/log')).data.rows.map((r: any) => [r.email, r.level, r.action]);
+  assert.deepEqual(log[0], ['money@dev.local', 'finance', `users/${maker}/credits`]);
+  assert.equal(log.filter((r: string[]) => r[0] === 'ops@dev.local').length, 0);
+  // Taken off the list, a person is an ordinary user again.
+  await s.call('POST', '/api/admin/admins', { email: 'ops@dev.local', remove: true });
+  await s.signIn('ops@dev.local');
+  assert.deepEqual([(await s.call('GET', '/api/me')).data.level, (await s.call('GET', '/api/admin/users')).status], [null, 404]);
+});
+
+test('away from the office an admin account does not sign in and a kept session counts for nothing', async () => {
+  const db = openLocal(':memory:');
+  const deps: Deps = { db, adapters: fakeAdapters({}), files: localFiles(db), devLogin: true, admins: ['boss@dev.local'], adminIps: ['203.0.113.7'] };
+  let cookie = '';
+  const call = async (ip: string, method: string, path: string, body?: unknown) => {
+    const res = await handle(new Request('http://x' + path, { method, headers: { cookie, 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: body === undefined ? undefined : JSON.stringify(body) }), deps);
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0]!;
+    return { status: res.status, data: (await res.json()) as any };
+  };
+  assert.deepEqual([(await call('198.51.100.9', 'POST', '/api/session', { email: 'boss@dev.local' })).data.error, cookie], ['admin_place', '']);
+  assert.equal((await call('203.0.113.7', 'POST', '/api/session', { email: 'boss@dev.local' })).status, 200);
+  assert.equal((await call('203.0.113.7', 'GET', '/api/admin/overview')).status, 200);
+  // The same session from somewhere else: nobody is signed in, and the page is told why.
+  assert.deepEqual((await call('198.51.100.9', 'GET', '/api/me')).data, { user: null, balance: null, away: true });
+  assert.deepEqual([(await call('198.51.100.9', 'GET', '/api/admin/overview')).status, (await call('198.51.100.9', 'GET', '/api/credits')).status], [401, 401]);
+  // Ordinary people are not asked where they are.
+  cookie = '';
+  assert.equal((await call('198.51.100.9', 'POST', '/api/session', { email: 'maker@dev.local' })).status, 200);
+  assert.equal((await call('198.51.100.9', 'GET', '/api/projects')).status, 200);
+});
