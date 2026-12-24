@@ -105,7 +105,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
           <div className="relative min-h-0 flex-1">
             <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} edit={() => setEditing(true)} />
             {pickedNode && (
-              <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
+              <div className="side-in absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
                 <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} advice={view.advice} retake={retake} />
               </div>
             )}

@@ -48,7 +48,7 @@ export function Menu({ x, y, entries, close }: { x: number; y: number; entries: 
   }, [close]);
   return createPortal(
     <div ref={box} role="menu" style={{ left: at.x, top: at.y }} onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-50 max-h-[80vh] min-w-[220px] overflow-y-auto rounded-xl border border-line bg-card p-1 text-sm shadow-2xl shadow-black/50">
+      className="pop-in fixed z-50 max-h-[80vh] min-w-[220px] overflow-y-auto rounded-xl border border-line bg-card p-1 text-sm shadow-2xl shadow-black/50">
       {entries.map((e, i) => e === null
         ? <div key={i} role="separator" className="my-1 h-px bg-line" />
         : (

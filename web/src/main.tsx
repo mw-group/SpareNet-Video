@@ -168,6 +168,8 @@ function App() {
       {/* A project's page is all canvas: no menu there. */}
       {!project && <Side me={me} config={config} path={path} reload={load} />}
       <main className="min-h-0 min-w-0 flex-1">
+        {/* One wrapper per place, so that arriving somewhere plays the small arrival animation. */}
+        <div key={project ? 'p:' + project.id : path.startsWith('/admin') ? 'admin' : path} className={cx('h-full', project ? 'fade-in' : 'page-in')}>
         {me.admin && path.startsWith('/admin') ? <AdminPage />
           : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} retake={!!config.retake} />
           : path === '/projects' ? <ProjectsPage />
@@ -176,6 +178,7 @@ function App() {
           : path === '/techniques' ? <TechniquesPage />
           : path === '/credits' ? <CreditsPage devLogin={config.devLogin} pay={!!me.pay} reload={load} />
           : <ListPage key={place} config={config} />}
+        </div>
       </main>
     </div>
   );

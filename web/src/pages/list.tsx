@@ -271,7 +271,7 @@ function ProjectCard({ p }: { p: ProjectLine }) {
   return (
     <>
     {menu && (
-      <div role="menu" className="fixed z-50 min-w-36 rounded-xl border border-line bg-card p-1 text-sm shadow-2xl" style={{ left: menu.x, top: menu.y }}>
+      <div role="menu" className="pop-in fixed z-50 min-w-36 rounded-xl border border-line bg-card p-1 text-sm shadow-2xl" style={{ left: menu.x, top: menu.y }}>
         <button type="button" role="menuitem" onClick={() => setCopying(true)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-soft"><Copy size={14} aria-hidden />{t('copy.title')}</button>
       </div>
     )}

@@ -34,7 +34,7 @@ export function LangMenu({ up, label }: { up?: boolean; label?: boolean }) {
         {label && <span className="min-w-0 flex-1 truncate text-left">{name}</span>}
       </button>
       {open && (
-        <ul role="listbox" aria-label={t('lang.choose')} className={cx('absolute z-50 min-w-40 rounded-xl border border-line bg-card p-1 shadow-2xl', up ? 'bottom-full left-0 mb-2' : 'top-full right-0 mt-2')}>
+        <ul role="listbox" aria-label={t('lang.choose')} className={cx('pop-in absolute z-50 min-w-40 rounded-xl border border-line bg-card p-1 shadow-2xl', up ? 'bottom-full left-0 mb-2' : 'top-full right-0 mt-2')}>
           {LANGS.map((l) => {
             const Flag = FLAG[l.id];
             return (
