@@ -25,8 +25,17 @@ export async function api<R = unknown>(path: string, body?: unknown, method?: 'G
   return data as R;
 }
 
+/** An amount kept in millionths of a US dollar, as a person reads it: cents, and finer only when there is something finer. */
+export function money(micro: number): string {
+  const v = Math.abs(micro) / 1_000_000;
+  const text = micro % 10_000 === 0 ? v.toFixed(2) : v.toFixed(4).replace(/0+$/, '');
+  return (micro < 0 ? '-' : '') + '$' + text;
+}
+/** One US dollar in the unit the server counts in. */
+export const DOLLAR = 1_000_000;
+
 export interface Balance { balance: number; held: number; free: number }
-export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null; admin?: boolean }
+export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null; admin?: boolean; pay?: boolean }
 export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean; retake?: boolean }
 /** Something the check of the script points out; `fix` is the one change that would settle it. */
 export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }

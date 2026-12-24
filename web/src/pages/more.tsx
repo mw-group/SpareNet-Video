@@ -2,7 +2,7 @@
 
 import { ArrowRight, Download, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { api, type Balance } from '../api';
+import { DOLLAR, api, money, type Balance } from '../api';
 import { useT, type Key } from '../i18n';
 import { Link, navigate } from '../router';
 import { STYLES } from '../styles';
@@ -144,13 +144,35 @@ export function TemplatesPage() {
 interface CreditLine { id: number; kind: string; amount: number; note: string; at: string; project: { id: string; title: string } | null; node: { kind: string; title: string } | null }
 interface Credits { balance: Balance; spent: number; lines: CreditLine[]; projects: { id: string; title: string; spent: number }[] }
 
-export function CreditsPage({ devLogin, reload }: { devLogin: boolean; reload: () => void }) {
+/** Amounts offered for a top-up, and the range a typed amount may be in, in whole US dollars. */
+const TOPUPS = [5, 10, 20, 50];
+const TOPUP_MIN = 5;
+const TOPUP_MAX = 500;
+
+export function CreditsPage({ devLogin, pay, reload }: { devLogin: boolean; pay: boolean; reload: () => void }) {
   const { t, has } = useT();
   const [data, setData] = useState<Credits | null>(null);
-  const [soon, setSoon] = useState(false);
+  const [buying, setBuying] = useState(false);
+  const [dollars, setDollars] = useState('10');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const [paid, setPaid] = useState<boolean | null>(null);
   const load = () => { void api<Credits>('/credits').then(setData); };
-  useEffect(load, []);
-  const n = (v: number) => v.toLocaleString();
+  useEffect(() => {
+    // Back from the payment page: the address carries which payment it was. It is put in, then the address is tidied.
+    const session = new URLSearchParams(location.search).get('paid');
+    if (!session) { load(); return; }
+    history.replaceState(null, '', '/credits');
+    void api<{ paid: boolean }>('/topup/confirm', { session }).then((r) => setPaid(r.paid), () => setPaid(false)).finally(() => { load(); reload(); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const amount = Number(dollars);
+  const fits = Number.isInteger(amount) && amount >= TOPUP_MIN && amount <= TOPUP_MAX;
+  const go = async () => {
+    setBusy(true);
+    setProblem('');
+    try { location.href = (await api<{ url: string }>('/topup', { dollars: amount })).url; } catch { setProblem(t('err.pay_failed')); setBusy(false); }
+  };
+  const n = money;
   const tile = (label: string, value: number, strong = false) => (
     <div className="rounded-2xl border border-line bg-card px-5 py-4">
       <div className="text-xs text-dim">{label}</div>
@@ -160,9 +182,10 @@ export function CreditsPage({ devLogin, reload }: { devLogin: boolean; reload: (
   const top = data ? Math.max(1, ...data.projects.map((p) => p.spent)) : 1;
   return (
     <Page title={t('nav.credits')} side={<>
-      {devLogin && <Button onClick={() => void api('/dev/topup', { amount: 1000 }).then(() => { load(); reload(); })}>{t('app.testCredits')}</Button>}
-      <Button kind="primary" onClick={() => setSoon(true)}>{t('cr.buy')}</Button>
+      {devLogin && <Button onClick={() => void api('/dev/topup', { amount: 10 * DOLLAR }).then(() => { load(); reload(); })}>{t('app.testCredits')}</Button>}
+      <Button kind="primary" onClick={() => setBuying(true)}>{t('cr.buy')}</Button>
     </>}>
+      {paid !== null && <p className={cx('mb-4 rounded-xl px-4 py-3 text-sm', paid ? 'bg-ok/10 text-ok' : 'bg-soft text-dim')}>{t(paid ? 'cr.paid' : 'cr.notPaid')}</p>}
       {data && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -185,7 +208,7 @@ export function CreditsPage({ devLogin, reload }: { devLogin: boolean; reload: (
                       {data.lines.map((l) => (
                         <tr key={l.id} className="border-t border-line">
                           <td className="px-4 py-2 text-xs whitespace-nowrap text-mute">{new Date(l.at).toLocaleString()}</td>
-                          <td className="px-4 py-2">{l.node && has('kind.' + l.node.kind) ? t(('kind.' + l.node.kind) as Key, { title: l.node.title }) : t(('cr.kind.' + (l.kind === 'topup' || l.kind === 'adjust' ? l.kind : 'charge')) as Key)}</td>
+                          <td className="px-4 py-2">{l.node && has('kind.' + l.node.kind) ? t(('kind.' + l.node.kind) as Key, { title: l.node.title }) : t(('cr.kind.' + (l.kind === 'topup' || l.kind === 'adjust' || l.kind === 'refund' ? l.kind : 'charge')) as Key)}</td>
                           <td className="max-w-[220px] truncate px-4 py-2 text-dim">{l.project ? <Link to={'/p/' + l.project.id} className="hover:text-ink">{l.project.title}</Link> : ''}</td>
                           <td className={cx('px-4 py-2 text-right font-medium whitespace-nowrap tabular-nums', l.amount > 0 ? 'text-ok' : '')}>{l.amount > 0 ? '+' : ''}{n(l.amount)}</td>
                         </tr>
@@ -214,7 +237,25 @@ export function CreditsPage({ devLogin, reload }: { devLogin: boolean; reload: (
           </div>
         </>
       )}
-      {soon && <Modal title={t('cr.buy')} close={() => setSoon(false)} closeLabel={t('node.close')}><p className="text-sm text-dim">{t('cr.buySoon')}</p></Modal>}
+      {buying && (
+        <Modal title={t('cr.buy')} close={() => setBuying(false)} closeLabel={t('node.close')}>
+          {!pay ? <p className="text-sm text-dim">{t('cr.buySoon')}</p> : (
+            <>
+              <p className="text-sm text-dim">{t('cr.pick')}</p>
+              <div className="mt-4 grid grid-cols-4 gap-2">
+                {TOPUPS.map((d) => <button key={d} type="button" onClick={() => setDollars(String(d))} className={cx('h-12 rounded-xl text-base font-semibold tabular-nums', amount === d ? 'bg-pri text-pri-ink' : 'bg-soft text-dim hover:text-ink')}>${d}</button>)}
+              </div>
+              <label className="mt-4 block text-xs text-mute">{t('cr.other', { min: TOPUP_MIN, max: TOPUP_MAX })}
+                <input className={cx(inputClass, 'mt-1')} inputMode="numeric" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, '').slice(0, 3))} />
+              </label>
+              {problem && <p className="mt-2 text-sm text-err">{problem}</p>}
+              <div className="mt-5 flex justify-end">
+                <Button kind="primary" disabled={!fits || busy} onClick={() => void go()}>{t('cr.pay', { n: fits ? '$' + amount : '' })}</Button>
+              </div>
+            </>
+          )}
+        </Modal>
+      )}
     </Page>
   );
 }

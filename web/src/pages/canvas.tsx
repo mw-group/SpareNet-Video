@@ -10,7 +10,7 @@ import { Background, Controls, Handle, MiniMap, Position, ReactFlow, type Connec
 import '@xyflow/react/dist/style.css';
 import { Check, Clapperboard, Copy, Film, Grip, History, Image, ImagePlus, ImageUp, Link2, Loader2, MapPin, MessageSquarePlus, Pencil, RefreshCw, Send, StickyNote, Trash2, Unlink, UserPlus, Video, Wand2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CLIP_KINDS, PICTURE_KINDS, api, type Node, type Status } from '../api';
+import { CLIP_KINDS, PICTURE_KINDS, api, money, type Node, type Status } from '../api';
 import { useT, type Key } from '../i18n';
 import { Button, Pill, cx } from '../ui';
 import { AddToScript, FreeForm, Give, Menu, Place, Refs, Remove, nameOf, type Entry, type ScriptData } from './canvas-menu';
@@ -219,12 +219,12 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
       {node.error && <p className="shrink-0 text-xs text-err">{node.error.slice(0, 140)}</p>}
       <div className="mt-auto shrink-0 space-y-1.5">
         {v?.note && <div className="line-clamp-2 text-xs text-warn">{t('msg.note', { note: v.note })}</div>}
-        {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: v.cost })}</div>}
+        {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: money(v.cost) })}</div>}
         {node.own && <div className="truncate text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</div>}
         {!busy && node.status !== 'waiting' && (
           <div className="nodrag flex flex-wrap gap-1.5">
             {node.price !== null && (node.status === 'ready' || node.status === 'failed' || node.status === 'stale') && (
-              <Button size="sm" kind={made ? 'soft' : 'primary'} onClick={press(`/nodes/${node.id}/run`, {})}>{made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: node.price })}</Button>
+              <Button size="sm" kind={made ? 'soft' : 'primary'} onClick={press(`/nodes/${node.id}/run`, {})}>{made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: money(node.price) })}</Button>
             )}
             {(node.status === 'review' || node.status === 'stale') && made && (
               <Button size="sm" kind="primary" onClick={press(`/nodes/${node.id}/confirm`)}><Check size={13} />{t(node.status === 'stale' ? 'node.keep' : 'node.confirm')}</Button>
@@ -371,7 +371,7 @@ export function Canvas({ projectId, nodes, picked, pick, act, own, history, relo
     const isFree = n.step === 'free';
     const out: (Entry | null)[] = [];
     if (n.kind !== 'note') {
-      if (n.price !== null && !busy && n.status !== 'waiting') out.push({ label: t(made ? 'node.again' : 'node.make', { n: n.price }), icon: <RefreshCw size={14} />, run: () => void act(`/nodes/${n.id}/run`, {}) });
+      if (n.price !== null && !busy && n.status !== 'waiting') out.push({ label: t(made ? 'node.again' : 'node.make', { n: money(n.price) }), icon: <RefreshCw size={14} />, run: () => void act(`/nodes/${n.id}/run`, {}) });
       if (made && !busy) out.push({ label: t('menu.againWith'), icon: <MessageSquarePlus size={14} />, run: () => pick(n.id) });
       if ((n.status === 'review' || n.status === 'stale') && made) out.push({ label: t(n.status === 'stale' ? 'node.keep' : 'node.confirm'), icon: <Check size={14} />, run: () => void act(`/nodes/${n.id}/confirm`) });
       if (PICTURE_KINDS.includes(n.kind) && !busy && n.status !== 'waiting') out.push({ label: t('own.button'), icon: <ImageUp size={14} />, run: () => own(n) });

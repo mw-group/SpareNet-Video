@@ -2,7 +2,7 @@
 // cost, and the prices. The server answers these calls only for an address on its admin list.
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type ProjectView, type Work as ShownWork } from '../api';
+import { DOLLAR, api, money, type ProjectView, type Work as ShownWork } from '../api';
 import { useT, type Key, type T } from '../i18n';
 import { errorText } from '../main';
 import { Link, match, usePath } from '../router';
@@ -73,8 +73,8 @@ function Overview() {
       <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
         <Tile label={t('admin.nUsers')} value={data.users} />
         <Tile label={t('admin.nProjects')} value={data.projects} />
-        <Tile label={t('admin.given')} value={data.credits.given.toLocaleString()} />
-        <Tile label={t('admin.used')} value={data.credits.used.toLocaleString()} sub={`${t('admin.held')} ${data.credits.held.toLocaleString()}`} />
+        <Tile label={t('admin.given')} value={money(data.credits.given)} />
+        <Tile label={t('admin.used')} value={money(data.credits.used)} sub={`${t('admin.held')} ${money(data.credits.held)}`} />
         <Tile label={t('admin.spent')} value={data.spend ? usd(data.spend.spent) : '0'} sub={<SpendLine spend={data.spend} t={t} />} />
       </div>
     </>
@@ -122,7 +122,7 @@ function Users() {
   if (!data) return <p className="text-sm text-err">{error}</p>;
   return (
     <Table empty={t('admin.none')} head={[t('admin.email'), t('admin.joined'), t('admin.projects'), t('admin.balance'), t('admin.held'), '']}
-      rows={data.users.map((u) => [u.email, when(u.created_at), u.projects, u.balance.toLocaleString(), u.held.toLocaleString(), <Link key="o" to={'/admin/users/' + encodeURIComponent(u.id)} className="text-pri hover:underline">{t('admin.open')}</Link>])} />
+      rows={data.users.map((u) => [u.email, when(u.created_at), u.projects, money(u.balance), money(u.held), <Link key="o" to={'/admin/users/' + encodeURIComponent(u.id)} className="text-pri hover:underline">{t('admin.open')}</Link>])} />
   );
 }
 
@@ -136,23 +136,23 @@ function User({ id }: { id: string }) {
   if (!data) return <p className="text-sm text-err">{error}</p>;
   const apply = async () => {
     setProblem('');
-    try { await api(`/admin/users/${encodeURIComponent(id)}/credits`, { amount: Number(amount), note }); setAmount(''); setNote(''); again(); } catch (e) { setProblem(errorText(e, t, has)); }
+    try { await api(`/admin/users/${encodeURIComponent(id)}/credits`, { amount: Math.round(Number(amount) * DOLLAR), note }); setAmount(''); setNote(''); again(); } catch (e) { setProblem(errorText(e, t, has)); }
   };
-  const signed = (n: number) => (n > 0 ? '+' : '') + n.toLocaleString();
+  const signed = (n: number) => (n > 0 ? '+' : '') + money(n);
   return (
     <>
       <Link to="/admin?tab=users" className="text-xs text-mute hover:text-ink">← {t('admin.users')}</Link>
       <h1 className="mt-1 text-lg font-semibold">{data.user.email}</h1>
       <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
-        <Tile label={t('admin.balance')} value={data.balance.balance.toLocaleString()} />
-        <Tile label={t('admin.held')} value={data.balance.held.toLocaleString()} />
-        <Tile label={t('admin.free')} value={data.balance.free.toLocaleString()} />
+        <Tile label={t('admin.balance')} value={money(data.balance.balance)} />
+        <Tile label={t('admin.held')} value={money(data.balance.held)} />
+        <Tile label={t('admin.free')} value={money(data.balance.free)} />
       </div>
       <H>{t('admin.adjust')}</H>
       <form onSubmit={(e) => { e.preventDefault(); void apply(); }} className="flex flex-wrap items-center gap-2">
-        <input className={cx(inputClass, 'w-56')} inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={t('admin.amount')} aria-label={t('admin.amount')} />
+        <input className={cx(inputClass, 'w-56')} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder={t('admin.amount')} aria-label={t('admin.amount')} />
         <input className={cx(inputClass, 'w-72')} value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} placeholder={t('admin.note')} aria-label={t('admin.note')} />
-        <Button kind="primary" type="submit" disabled={!amount || note.trim().length < 2}>{t('admin.apply')}</Button>
+        <Button kind="primary" type="submit" disabled={!Number(amount) || note.trim().length < 2}>{t('admin.apply')}</Button>
         {problem && <span className="text-sm text-err">{problem}</span>}
       </form>
       <H>{t('admin.ledger')}</H>
@@ -193,14 +193,14 @@ function Work() {
           when(j.created_at), j.email, <Link key="p" to={'/admin/projects/' + j.project_id} className="text-pri hover:underline">{j.project}</Link>,
           t(('kind.' + j.kind) as Key, { title: j.title }), j.adapter,
           <Pill key="s" tone={JOB_TONE[j.status] ?? 'neutral'}>{has('job.' + j.status) ? t(('job.' + j.status) as Key) : j.status}</Pill>,
-          j.tries, j.held, <span key="e" className="text-err">{j.error ?? ''}</span>,
+          j.tries, money(j.held), <span key="e" className="text-err">{j.error ?? ''}</span>,
           j.status === 'queued' ? <Button key="c" size="sm" onClick={() => void cancel(j.id)}>{t('admin.cancel')}</Button> : '',
         ])} />
       <H>{t('admin.projects')}</H>
       <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.owner'), t('admin.title'), t('admin.progress'), t('admin.running'), t('admin.failed'), t('admin.credits')]}
         rows={(projects.data?.projects ?? []).map((p) => [
           when(p.created_at), p.email, <Link key="p" to={'/admin/projects/' + p.id} className="text-pri hover:underline">{p.title}</Link>,
-          `${p.confirmed} / ${p.nodes}`, p.working || '', p.failed ? <span className="text-err">{p.failed}</span> : '', p.credits.toLocaleString(),
+          `${p.confirmed} / ${p.nodes}`, p.working || '', p.failed ? <span className="text-err">{p.failed}</span> : '', money(p.credits),
         ])} />
       {(projects.error || jobs.error) && <p className="mt-3 text-sm text-err">{projects.error || jobs.error}</p>}
     </>
@@ -230,7 +230,7 @@ function Project({ id }: { id: string }) {
                   <Pill tone={TONE[n.status]}>{t(('status.' + n.status) as Key)}</Pill>
                 </div>
                 {n.version && (n.kind === 'script' ? <ScriptText data={n.version.data} /> : <Picture version={n.version} wide={n.kind === 'final'} />)}
-                {n.version && <div className="text-xs text-mute">{t('node.version', { n: n.version.n, cost: n.version.cost })} · {n.version.model}</div>}
+                {n.version && <div className="text-xs text-mute">{t('node.version', { n: n.version.n, cost: money(n.version.cost) })} · {n.version.model}</div>}
                 {n.version?.note && <div className="text-xs text-dim">{n.version.note}</div>}
                 {n.error && <p className="text-xs text-err">{n.error}</p>}
               </div>
@@ -254,7 +254,8 @@ function SettingsTab() {
   const [problem, setProblem] = useState('');
   if (!data) return <p className="text-sm text-err">{error}</p>;
   const send = async (path: string, body: unknown) => { setProblem(''); try { await api('/admin/' + path, body); } catch (e) { setProblem(errorText(e, t, has)); } again(); };
-  const shown = (p: Settings['prices'][number]) => typed[p.kind] ?? (p.set === null ? '' : String(p.set));
+  const dollars = (micro: number) => String(micro / DOLLAR);
+  const shown = (p: Settings['prices'][number]) => typed[p.kind] ?? (p.set === null ? '' : dollars(p.set));
   return (
     <>
       <H>{t('admin.models')}</H>
@@ -273,9 +274,9 @@ function SettingsTab() {
       {problem && <p className="mb-2 text-sm text-err">{problem}</p>}
       <Table empty={t('admin.none')} head={[t('admin.kind'), '', t('admin.own'), t('admin.set'), '']}
         rows={data.prices.map((p) => [
-          bare(t(('kind.' + p.kind) as Key, { title: '' })), <span key="u" className="text-xs text-mute">{t(p.perSecond ? 'admin.perSecond' : 'admin.perPiece')}</span>, p.own,
-          <input key="i" className={cx(inputClass, 'h-8 w-24 py-1')} inputMode="numeric" value={shown(p)} placeholder={String(p.own)} aria-label={t('admin.set')} onChange={(e) => setTyped({ ...typed, [p.kind]: e.target.value.replace(/[^\d]/g, '') })} />,
-          <Button key="s" size="sm" disabled={shown(p) === (p.set === null ? '' : String(p.set))} onClick={() => { const v = shown(p); setTyped(({ [p.kind]: _, ...rest }) => rest); void send('prices', { kind: p.kind, value: v === '' ? null : Number(v) }); }}>{t('admin.save')}</Button>,
+          bare(t(('kind.' + p.kind) as Key, { title: '' })), <span key="u" className="text-xs text-mute">{t(p.perSecond ? 'admin.perSecond' : 'admin.perPiece')}</span>, money(p.own),
+          <input key="i" className={cx(inputClass, 'h-8 w-24 py-1')} inputMode="decimal" value={shown(p)} placeholder={dollars(p.own)} aria-label={t('admin.set')} onChange={(e) => setTyped({ ...typed, [p.kind]: e.target.value.replace(/[^\d.]/g, '') })} />,
+          <Button key="s" size="sm" disabled={shown(p) === (p.set === null ? '' : dollars(p.set)) || (shown(p) !== '' && !Number.isFinite(Number(shown(p))))} onClick={() => { const v = shown(p); setTyped(({ [p.kind]: _, ...rest }) => rest); void send('prices', { kind: p.kind, value: v === '' ? null : Math.round(Number(v) * DOLLAR) }); }}>{t('admin.save')}</Button>,
         ])} />
       <H>{t('admin.spent')}</H>
       <p className="text-sm">{data.spend ? usd(data.spend.spent) + ' · ' : ''}<SpendLine spend={data.spend} t={t} /></p>

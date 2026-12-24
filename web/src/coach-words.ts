@@ -90,7 +90,7 @@ export const STEP_GUIDE: Record<string, { what: W; look: W; ok: W }> = {
   storyboard: {
     what: w('各カットの「最初の 1 コマ」を描きます。映像にする前の下見です。', '给每个镜头画出“第一帧”。这是做成视频前的预览。', 'The first frame of every shot is drawn: a preview before anything moves.'),
     look: w('人物は設定どおりか。右と左の位置が前のカットと入れ替わっていないか。寄り・引きは気持ちに合っているか。', '人物和定稿一致吗；左右位置和上一个镜头有没有反过来；远近和情绪合不合。', 'Do the characters match their designs? Do they keep their sides from shot to shot? Does the distance fit the feeling?'),
-    ok: w('映像づくりはいちばん点数を使います。ここで納得してから進みましょう。', '下一步做视频最花点数，在这里看满意了再往下走。', 'Video costs the most credits. Be happy here before going on.'),
+    ok: w('映像づくりはいちばん費用がかかります。ここで納得してから進みましょう。', '下一步做视频最花钱，在这里看满意了再往下走。', 'Video costs the most. Be happy here before going on.'),
   },
   videos: {
     what: w('1 コマずつを動く映像にします。声と音もいっしょに作られます。', '把每一帧变成会动的视频，声音也一起生成。', 'Each frame is brought to life, with voices and sound.'),

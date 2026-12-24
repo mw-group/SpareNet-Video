@@ -2,7 +2,7 @@ import { BadgeCheck, Clapperboard, Coins, FolderOpen, Images, LayoutTemplate, Lo
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
-import { ApiError, api, type Config, type Me } from './api';
+import { ApiError, DOLLAR, api, money, type Config, type Me } from './api';
 import { useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { Landing } from './pages/landing';
@@ -174,7 +174,7 @@ function App() {
           : path === '/library' ? <LibraryPage />
           : path === '/templates' ? <TemplatesPage />
           : path === '/techniques' ? <TechniquesPage />
-          : path === '/credits' ? <CreditsPage devLogin={config.devLogin} reload={load} />
+          : path === '/credits' ? <CreditsPage devLogin={config.devLogin} pay={!!me.pay} reload={load} />
           : <ListPage key={place} config={config} />}
       </main>
     </div>
@@ -208,13 +208,13 @@ function Side({ me, config, path, reload }: { me: Me; config: Config; path: stri
       {item('/credits', <Coins size={17} />, t('nav.credits'), path === '/credits')}
       <div className="flex-1" />
       {me.balance && (small
-        ? <div title={`${t('app.credits')} ${me.balance.free.toLocaleString()}`} className="flex w-10 flex-col items-center text-[10px] leading-tight text-dim"><BadgeCheck size={15} className="text-pri" /><span className="font-semibold text-ink">{me.balance.free >= 10000 ? Math.floor(me.balance.free / 1000) + 'k' : me.balance.free}</span></div>
+        ? <div title={`${t('app.credits')} ${money(me.balance.free)}`} className="flex w-10 flex-col items-center text-[10px] leading-tight text-dim"><BadgeCheck size={15} className="text-pri" /><span className="font-semibold text-ink">{me.balance.free >= 10000 ? Math.floor(me.balance.free / 1000) + 'k' : me.balance.free}</span></div>
         : (
           <div className="rounded-xl bg-soft/60 px-3 py-2 text-sm">
             <div className="text-xs text-dim">{t('app.credits')}</div>
-            <div className="text-lg font-semibold">{me.balance.free.toLocaleString()}</div>
-            {me.balance.held > 0 && <div className="text-xs text-mute">{t('app.held', { n: me.balance.held })}</div>}
-            {config.devLogin && <Button size="sm" className="mt-2 w-full" onClick={() => void api('/dev/topup', { amount: 1000 }).then(reload)}>{t('app.testCredits')}</Button>}
+            <div className="text-lg font-semibold">{money(me.balance.free)}</div>
+            {me.balance.held > 0 && <div className="text-xs text-mute">{t('app.held', { n: money(me.balance.held) })}</div>}
+            {config.devLogin && <Button size="sm" className="mt-2 w-full" onClick={() => void api('/dev/topup', { amount: 10 * DOLLAR }).then(reload)}>{t('app.testCredits')}</Button>}
           </div>
         ))}
       <div className={small ? 'flex h-10 items-center justify-center' : ''}><LangMenu up label={!small} /></div>

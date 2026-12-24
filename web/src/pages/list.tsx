@@ -2,7 +2,7 @@
 
 import { ArrowRight, Check, Clapperboard, Search, Sparkles, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { api, type Config, type ProjectLine } from '../api';
+import { api, money, type Config, type ProjectLine } from '../api';
 import { useT, type Key, type Lang } from '../i18n';
 import { errorText } from '../main';
 import { Link, navigate } from '../router';
@@ -64,7 +64,7 @@ export function ListPage({ config }: { config: Config }) {
   useEffect(() => {
     setCredits(null);
     if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) return;
-    const timer = setTimeout(() => { void api<{ credits: number }>('/estimate?seconds=' + seconds).then((r) => setCredits(r.credits), () => setCredits(null)); }, 250);
+    const timer = setTimeout(() => { void api<{ cost: number }>('/estimate?seconds=' + seconds).then((r) => setCredits(r.cost), () => setCredits(null)); }, 250);
     return () => clearTimeout(timer);
   }, [seconds]);
 
@@ -198,7 +198,7 @@ export function ListPage({ config }: { config: Config }) {
                 <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-[var(--pri)]" />{t('auto.new')}
               </label>
               <GuideSwitch />
-              {credits !== null && <span className="text-xs text-mute">{t('new.about', { n: credits.toLocaleString() })}</span>}
+              {credits !== null && <span className="text-xs text-mute">{t('new.about', { n: money(credits) })}</span>}
               <Button kind="primary" type="submit" disabled={busy} className="px-6"><Clapperboard size={16} aria-hidden />{t('new.start')}</Button>
             </div>
             {error && <p className="mt-3 text-sm text-err">{error}</p>}

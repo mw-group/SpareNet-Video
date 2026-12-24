@@ -3,7 +3,7 @@
 
 import { Check, Coins, Copy, History, ImageUp, Images, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Share2, Workflow, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, PICTURE_KINDS, api, type Finding, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
+import { ApiError, PICTURE_KINDS, api, money, type Finding, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Link } from '../router';
@@ -74,8 +74,8 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
             <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s · {view.project.idea}</p>
           </div>
           <Link to="/credits" title={t('app.credits')} className="flex items-center gap-1.5 rounded-full bg-soft px-3 py-1.5 text-xs text-dim hover:text-ink">
-            <Coins size={14} aria-hidden /><span className="font-semibold text-ink tabular-nums">{view.balance.free.toLocaleString()}</span>
-            {view.balance.held > 0 && <span className="text-mute">{t('app.held', { n: view.balance.held })}</span>}
+            <Coins size={14} aria-hidden /><span className="font-semibold text-ink tabular-nums">{money(view.balance.free)}</span>
+            {view.balance.held > 0 && <span className="text-mute">{t('app.held', { n: money(view.balance.held) })}</span>}
           </Link>
           {view.auto.on ? (
             <span className="flex h-8 items-center gap-2 rounded-full bg-pri-s pr-1 pl-3 text-xs text-ink">
@@ -141,7 +141,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
               <>
                 <p>{t('refresh.offer', { count: view.refresh.count })}</p>
                 <p className="mt-1 text-xs text-mute">{t('refresh.hint')}</p>
-                <Button size="sm" kind="primary" className="mt-2" onClick={() => void act(`/projects/${id}/refresh`)}><RefreshCw size={13} />{t('refresh.run', { cost: view.refresh.cost })}</Button>
+                <Button size="sm" kind="primary" className="mt-2" onClick={() => void act(`/projects/${id}/refresh`)}><RefreshCw size={13} />{t('refresh.run', { cost: money(view.refresh.cost) })}</Button>
               </>
             )}
           </div>
@@ -152,7 +152,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
         <div className="border-t border-line p-4">
           {error && <p className="mb-2 text-sm text-err">{error}</p>}
           <p className="text-sm">
-            {stage.state === 'done' ? t('stage.done') : t(('stage.' + stage.state) as Key, { step: stepName(stage.step), count: stage.count, cost: stage.cost })}
+            {stage.state === 'done' ? t('stage.done') : t(('stage.' + stage.state) as Key, { step: stepName(stage.step), count: stage.count, cost: money(stage.cost) })}
           </p>
           <div className="mt-3 flex gap-2">
             {stage.state === 'ready' && <Button kind="primary" onClick={() => void act(`/projects/${id}/run-step`, { step: stage.step })}>{t('stage.run')}</Button>}
@@ -180,8 +180,8 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
         <Modal title={t('auto.title')} close={() => setAsking(false)} closeLabel={t('node.close')}>
           <p className="text-sm leading-relaxed text-dim">{t('auto.what')}</p>
           <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-            <div className="rounded-xl bg-soft px-4 py-3"><dt className="text-xs text-mute">{t('auto.cost')}</dt><dd className="mt-0.5 text-lg font-semibold tabular-nums">{view.auto.cost.toLocaleString()}</dd></div>
-            <div className="rounded-xl bg-soft px-4 py-3"><dt className="text-xs text-mute">{t('auto.have')}</dt><dd className={cx('mt-0.5 text-lg font-semibold tabular-nums', view.balance.free < view.auto.cost && 'text-err')}>{view.balance.free.toLocaleString()}</dd></div>
+            <div className="rounded-xl bg-soft px-4 py-3"><dt className="text-xs text-mute">{t('auto.cost')}</dt><dd className="mt-0.5 text-lg font-semibold tabular-nums">{money(view.auto.cost)}</dd></div>
+            <div className="rounded-xl bg-soft px-4 py-3"><dt className="text-xs text-mute">{t('auto.have')}</dt><dd className={cx('mt-0.5 text-lg font-semibold tabular-nums', view.balance.free < view.auto.cost && 'text-err')}>{money(view.balance.free)}</dd></div>
           </dl>
           {view.balance.free < view.auto.cost && <p className="mt-2 text-xs text-err">{t('auto.short')}</p>}
           <p className="mt-3 text-xs leading-snug text-mute">{t('auto.note')}</p>
@@ -212,7 +212,7 @@ function Log({ messages, stepName, settle, retry }: { messages: Message[]; stepN
         // The name of the thing a line is about, and the reason a run stopped, in the reader's language.
         const kind = 'kind.' + m.detail.kind;
         const why = 'refresh.why.' + m.detail.reason;
-        const vars = { ...m.detail, step: stepName(m.detail.step ?? null), name: has(kind) ? t(kind, { title: m.detail.title ?? '' }) : '', why: has(why) ? t(why) : '' };
+        const vars = { ...m.detail, ...(typeof m.detail.cost === 'number' ? { cost: money(m.detail.cost) } : {}), step: stepName(m.detail.step ?? null), name: has(kind) ? t(kind, { title: m.detail.title ?? '' }) : '', why: has(why) ? t(why) : '' };
         const failedChat = m.code === 'chat_failed' && has('chat.failed.' + m.detail.reason) ? t(('chat.failed.' + m.detail.reason) as Key, vars) : null;
         const text = failedChat ?? (has(key) ? t(key, vars) : m.code);
         const failed = m.code === 'node_failed' || m.code === 'chat_failed' || m.code === 'look_failed' || m.code === 'refresh_stopped' || m.code === 'pilot_stopped';
@@ -246,7 +246,7 @@ function PlanCard({ message, settle }: { message: Message; settle: (message: num
             <li key={a.key} className="rounded-lg bg-card px-2.5 py-1.5">
               <div className="flex items-center gap-2 text-[13px] font-medium">
                 <span className="min-w-0 flex-1 truncate">{t(('kind.' + a.kind) as Key, { title: a.title })}</span>
-                {a.price === null ? <span className="text-xs text-warn">{t('chat.cannot')}</span> : <span className="text-xs text-mute">{a.price}</span>}
+                {a.price === null ? <span className="text-xs text-warn">{t('chat.cannot')}</span> : <span className="text-xs text-mute">{money(a.price)}</span>}
               </div>
               <div className="text-xs text-dim">{a.note}</div>
             </li>
@@ -255,7 +255,7 @@ function PlanCard({ message, settle }: { message: Message; settle: (message: num
       )}
       {d.state === 'open' && (
         <div className="flex flex-wrap gap-2 pt-1">
-          <Button size="sm" kind="primary" disabled={busy} onClick={() => void go('apply')}><Check size={13} />{t('chat.apply', { cost })}</Button>
+          <Button size="sm" kind="primary" disabled={busy} onClick={() => void go('apply')}><Check size={13} />{t('chat.apply', { cost: money(cost) })}</Button>
           <Button size="sm" kind="ghost" disabled={busy} onClick={() => void go('dismiss')}>{t('chat.dismiss')}</Button>
         </div>
       )}
@@ -327,7 +327,7 @@ function NodeCard({ node, act, openHistory, close, own, edit, script, reload, ad
         {close && <button type="button" onClick={close} aria-label={t('node.close')} className="text-mute hover:text-ink"><X size={16} /></button>}
       </div>
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
-      {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}
+      {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: money(node.version.cost) })}</div>}
       {node.free && <p className="text-sm whitespace-pre-wrap text-dim">{node.free.prompt}</p>}
       {node.kind === 'script' && advice && <FilmAdvice advice={advice} />}
       {script && reload && advice && (node.kind === 'board' || node.kind === 'shot') && <ShotCoach key={'coach:' + node.id + ':' + script.version?.id} node={node} script={script} advice={advice} retake={!!retake} done={reload} />}
@@ -342,7 +342,7 @@ function NodeCard({ node, act, openHistory, close, own, edit, script, reload, ad
           <div className="flex flex-wrap gap-2">
             {node.price !== null && (
               <Button size="sm" kind={made ? 'soft' : 'primary'} onClick={() => void run()}>
-                {made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: node.price })}
+                {made && <RefreshCw size={13} />}{t(made ? 'node.again' : 'node.make', { n: money(node.price) })}
               </Button>
             )}
             {(node.status === 'review' || node.status === 'stale') && made && (
@@ -417,7 +417,7 @@ function OwnModal({ node, close, done }: { node: Node; close: () => void; done: 
         {error && <p className="text-sm text-err">{error}</p>}
         <div className="flex flex-wrap gap-2">
           {words
-            ? <Button kind="primary" disabled={!file || busy || node.price === null} onClick={() => file && void send({ mime: file.mime, data: file.data, from: file.from, prompt: words, exact })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.make', { n: node.price ?? 0 })}</Button>
+            ? <Button kind="primary" disabled={!file || busy || node.price === null} onClick={() => file && void send({ mime: file.mime, data: file.data, from: file.from, prompt: words, exact })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.make', { n: money(node.price ?? 0) })}</Button>
             : <Button kind="primary" disabled={!file || busy} onClick={() => file && void send({ mime: file.mime, data: file.data, from: file.from })}>{busy && <Loader2 size={14} className="animate-spin" />}{t('own.asIs')}</Button>}
         </div>
       </div>
@@ -435,7 +435,7 @@ function HistoryModal({ node, close, use }: { node: Node; close: () => void; use
         {versions.map((v) => (
           <li key={v.id} className="rounded-xl border border-line p-3">
             <div className="mb-2 flex items-center gap-2 text-sm">
-              <span className="flex-1">{t('node.version', { n: v.n, cost: v.cost })}</span>
+              <span className="flex-1">{t('node.version', { n: v.n, cost: money(v.cost) })}</span>
               {v.current ? <Pill tone="ok">{t('node.current')}</Pill> : <Button size="sm" onClick={() => void use(v.id)}>{t('node.use')}</Button>}
             </div>
             {v.note && <p className="mb-2 text-xs text-dim">{v.note}</p>}
