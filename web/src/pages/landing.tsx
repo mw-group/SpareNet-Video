@@ -111,7 +111,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
   return (
     <div className="h-full overflow-y-auto scroll-smooth">
       <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/80 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-6xl items-center gap-5 px-5">
+        <div className="mx-auto flex h-14 max-w-[1536px] items-center gap-5 px-5">
           <span className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{name}</span>
           <nav className="ml-4 hidden items-center gap-5 text-sm text-dim md:flex">
             {([['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles], ['works', TEXT.navWorks], ['credits', TEXT.navCredits]] as const).map(([id, x]) => (
@@ -128,13 +128,13 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
       <section className="relative overflow-hidden">
         <div aria-hidden className="pointer-events-none absolute -top-40 left-1/2 h-[520px] w-[900px] -translate-x-1/2 rounded-full bg-[radial-gradient(closest-side,#6366f155,transparent)]" />
         <div aria-hidden className="pointer-events-none absolute top-24 -left-40 h-[420px] w-[520px] rounded-full bg-[radial-gradient(closest-side,#22d3ee26,transparent)]" />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-10 px-5 pt-16 pb-20 lg:grid-cols-[1fr_1.1fr]">
+        <div className="relative mx-auto grid max-w-[1536px] items-center gap-10 px-5 pt-16 pb-20 lg:grid-cols-[1fr_1.15fr] xl:gap-16">
           <div>
             <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-line bg-card/60 px-3 text-xs text-dim"><Clapperboard size={13} />{s(TEXT.badge)}</span>
-            <h1 className="mt-5 text-4xl leading-tight font-bold tracking-tight sm:text-5xl">
+            <h1 className="mt-5 text-4xl leading-tight font-bold tracking-tight sm:text-5xl 2xl:text-6xl">
               {s(TEXT.h1a)}<br /><span className={cx('bg-clip-text text-transparent', GRADIENT)}>{s(TEXT.h1b)}</span>
             </h1>
-            <p className="mt-5 max-w-xl text-base leading-relaxed text-dim">{s(TEXT.lead)}</p>
+            <p className="mt-5 max-w-xl text-base leading-relaxed text-dim 2xl:text-lg">{s(TEXT.lead)}</p>
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link to="/signin" className={cta}>{s(TEXT.start)}<ArrowRight size={16} /></Link>
               <button type="button" onClick={go('how')} className="inline-flex h-11 items-center rounded-full border border-line px-5 text-sm text-dim hover:border-dim hover:text-ink">{s(TEXT.see)}</button>
@@ -156,7 +156,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
         </div>
       </section>
 
-      <section id="how" className="mx-auto max-w-6xl scroll-mt-16 px-5 py-16">
+      <section id="how" className="mx-auto max-w-[1536px] scroll-mt-16 px-5 py-16">
         <h2 className={title}>{s(TEXT.howTitle)}</h2>
         <p className={lead}>{s(TEXT.howLead)}</p>
         <ol className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -182,9 +182,9 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
       </section>
 
       <section id="why" className="scroll-mt-16 border-y border-line bg-panel">
-        <div className="mx-auto max-w-6xl px-5 py-16">
+        <div className="mx-auto max-w-[1536px] px-5 py-16">
           <h2 className={title}>{s(TEXT.whyTitle)}</h2>
-          <ul className="mt-10 grid gap-4 sm:grid-cols-2">
+          <ul className="mt-10 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {WHY.map((k, i) => (
               <li key={i} className="flex gap-4 rounded-2xl border border-line bg-card p-5">
                 <span className={cx('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white', GRADIENT)}>{k.icon}</span>
@@ -195,7 +195,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
         </div>
       </section>
 
-      <section id="styles" className="mx-auto max-w-6xl scroll-mt-16 px-5 py-16">
+      <section id="styles" className="mx-auto max-w-[1536px] scroll-mt-16 px-5 py-16">
         <h2 className={title}>{s(TEXT.stylesTitle, { n: STYLES.length })}</h2>
         <p className={lead}>{s(TEXT.stylesLead)}</p>
         <ul className="mt-10 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -209,7 +209,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
       </section>
 
       <section className="border-y border-line bg-panel">
-        <div className="mx-auto max-w-6xl px-5 py-16">
+        <div className="mx-auto max-w-[1536px] px-5 py-16">
           <h2 className={title}>{s(TEXT.techTitle)}</h2>
           <p className={lead}>{s(TEXT.techLead, { n: SHOT_TECHNIQUES.length + FILM_TECHNIQUES.length })}</p>
           <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -227,7 +227,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
         </div>
       </section>
 
-      <section id="works" className="mx-auto max-w-6xl scroll-mt-16 px-5 py-16">
+      <section id="works" className="mx-auto max-w-[1536px] scroll-mt-16 px-5 py-16">
         <h2 className={title}>{s(TEXT.worksTitle)}</h2>
         <p className={lead}>{s(TEXT.worksLead)}</p>
         <ul className="mt-10 grid gap-4 md:grid-cols-3">
@@ -241,7 +241,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
       </section>
 
       <section id="credits" className="scroll-mt-16 border-y border-line bg-panel">
-        <div className="mx-auto max-w-6xl px-5 py-16">
+        <div className="mx-auto max-w-[1536px] px-5 py-16">
           <h2 className={title}>{s(TEXT.creditsTitle)}</h2>
           <p className={lead}>{s(TEXT.creditsLead)}</p>
           <ul className="mt-10 grid gap-4 md:grid-cols-3">
@@ -266,7 +266,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
       </section>
 
       <footer className="border-t border-line">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-3 px-5 py-6 text-xs text-mute">
+        <div className="mx-auto flex max-w-[1536px] flex-wrap items-center gap-x-6 gap-y-3 px-5 py-6 text-xs text-mute">
           <span className="flex items-center gap-2 text-sm font-semibold text-dim"><img src="/logo.webp" alt="" className="h-5 w-5" />{name}</span>
           <span>{s(TEXT.foot)}</span>
           <div className="flex-1" />
