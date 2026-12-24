@@ -112,7 +112,7 @@ export function Landing({ name, langs, enter }: { name: string; langs: ReactNode
         <div className="mx-auto flex h-14 max-w-[1536px] items-center gap-5 px-5">
           <span className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{name}</span>
           <nav className="ml-4 hidden items-center gap-5 text-sm text-dim md:flex">
-            {([['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles], ['works', TEXT.navWorks], ['credits', TEXT.navCredits]] as const).map(([id, x]) => (
+            {([['works', TEXT.navWorks], ['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles], ['credits', TEXT.navCredits]] as const).map(([id, x]) => (
               <button key={id} type="button" onClick={go(id)} className="hover:text-ink">{s(x)}</button>
             ))}
           </nav>
@@ -149,6 +149,23 @@ export function Landing({ name, langs, enter }: { name: string; langs: ReactNode
             </div>
             <p className="mt-3 text-center text-xs text-mute">{s(TEXT.heroNote)}</p>
           </div>
+        </div>
+      </section>
+
+      <section id="works" className="scroll-mt-16 border-y border-line bg-panel">
+        <div className="mx-auto max-w-[1536px] px-5 py-16">
+        <h2 className={title}>{s(TEXT.worksTitle)}</h2>
+        <p className={lead}>{s(TEXT.worksLead)}</p>
+        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {works?.length
+            ? works.slice(0, 8).map((k) => <li key={k.id}><WorkCard work={k} same={same} /></li>)
+            : works && WORKS.map((k) => (
+              <li key={k.film} className="overflow-hidden rounded-2xl border border-line bg-card">
+                <Film film={k.film} poster={k.poster} className="aspect-video" />
+                <p className="px-4 py-3 text-sm text-dim">“{s(k.idea)}”</p>
+              </li>
+            ))}
+        </ul>
         </div>
       </section>
 
@@ -221,21 +238,6 @@ export function Landing({ name, langs, enter }: { name: string; langs: ReactNode
             ))}
           </ul>
         </div>
-      </section>
-
-      <section id="works" className="mx-auto max-w-[1536px] scroll-mt-16 px-5 py-16">
-        <h2 className={title}>{s(TEXT.worksTitle)}</h2>
-        <p className={lead}>{s(TEXT.worksLead)}</p>
-        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {works?.length
-            ? works.slice(0, 8).map((k) => <li key={k.id}><WorkCard work={k} same={same} /></li>)
-            : works && WORKS.map((k) => (
-              <li key={k.film} className="overflow-hidden rounded-2xl border border-line bg-card">
-                <Film film={k.film} poster={k.poster} className="aspect-video" />
-                <p className="px-4 py-3 text-sm text-dim">“{s(k.idea)}”</p>
-              </li>
-            ))}
-        </ul>
       </section>
 
       <section id="credits" className="scroll-mt-16 border-y border-line bg-panel">
