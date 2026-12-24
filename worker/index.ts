@@ -11,6 +11,7 @@ import { handle, type Deps } from '../server/app.ts';
 import { openD1, type D1Like } from '../server/d1.ts';
 import { tick } from '../server/engine.ts';
 import { hosted, type Settings } from '../server/hosted.ts';
+import { toDollars } from '../server/ledger.ts';
 import { r2Files, type R2Like } from '../server/r2.ts';
 
 interface Stub { fetch(url: string): Promise<Response> }
@@ -54,6 +55,7 @@ function parts(env: Bindings): Promise<Deps> {
   ready ??= (async () => {
     const db = openD1(env.DB);
     const deps = hosted(db, r2Files(env.FILES), env);
+    await toDollars(db);
     await applyModels(deps);
     return deps;
   })().catch((e) => { ready = null; throw e; });
@@ -64,8 +66,9 @@ const wake = (env: Bindings) => env.RUNNER.get(env.RUNNER.idFromName('queue')).f
 
 export default {
   async fetch(req: Request, env: Bindings, ctx: Context): Promise<Response> {
-    if (!gateOpen(req, env)) return new Response('Sign in to continue.', { status: 401, headers: { 'www-authenticate': 'Basic realm="video", charset="UTF-8"', 'cache-control': 'no-store' } });
     const path = new URL(req.url).pathname;
+    // Stripe cannot type the password; what it sends is checked by its signature instead.
+    if (path !== '/api/stripe/hook' && !gateOpen(req, env)) return new Response('Sign in to continue.', { status: 401, headers: { 'www-authenticate': 'Basic realm="video", charset="UTF-8"', 'cache-control': 'no-store' } });
     if (!path.startsWith('/api/')) return env.ASSETS.fetch(req);
     const deps = await parts(env);
     // An admin may have switched a model since this copy started.

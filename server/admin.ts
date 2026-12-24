@@ -71,7 +71,7 @@ export async function admin(deps: Deps, method: string, path: string, query: URL
     if (post && m[2]) {
       const amount = Number(body.amount);
       const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
-      if (!Number.isInteger(amount) || !amount || Math.abs(amount) > 1_000_000) throw new Problem('bad_amount');
+      if (!Number.isInteger(amount) || !amount || Math.abs(amount) > 1_000_000_000) throw new Problem('bad_amount');
       if (note.length < 2) throw new Problem('bad_note');
       if (!(await adjust(db, user.id, amount, note, now.toISOString()))) throw new Problem('more_than_free', 409);
       return { balance: await balanceOf(db, user.id) };
@@ -123,7 +123,7 @@ export async function admin(deps: Deps, method: string, path: string, query: URL
       await db.run('delete from video_settings where key = ?', 'price.' + kind);
     } else {
       const value = Number(body.value);
-      if (!Number.isInteger(value) || value < 0 || value > 100000) throw new Problem('bad_amount');
+      if (!Number.isInteger(value) || value < 0 || value > 100_000_000) throw new Problem('bad_amount');
       await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'price.' + kind, String(value));
     }
     return { ok: true };

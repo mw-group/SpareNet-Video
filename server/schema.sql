@@ -65,7 +65,7 @@ create table if not exists video_versions (
 );
 create index if not exists video_versions_node on video_versions(node_id, n);
 
--- One call to a model. held = credits set aside for it until it ends.
+-- One call to a model. held = money set aside for it until it ends.
 create table if not exists video_jobs (
   id text primary key,
   node_id text not null references video_nodes(id),
@@ -94,7 +94,7 @@ create table if not exists video_messages (
   created_at text not null
 );
 
--- Credits. The balance of a user is the sum of amount; what is set aside for running jobs is the sum of held.
+-- Money, in millionths of a US dollar. The balance of a user is the sum of amount; what is set aside for running jobs is the sum of held.
 create table if not exists video_ledger (
   id integer primary key autoincrement,
   user_id text not null references video_users(id),
@@ -159,7 +159,7 @@ create table if not exists video_was (
   status text not null
 );
 
--- What the people who run the service set: prices in credits and which model each kind of work goes to.
+-- What the people who run the service set: prices and which model each kind of work goes to.
 create table if not exists video_settings (
   key text primary key,
   value text not null
@@ -186,4 +186,15 @@ create table if not exists video_free (
 create table if not exists video_extra (
   node_id text primary key references video_nodes(id),
   after text not null
+);
+
+-- One payment at Stripe that went into a balance. id = Stripe's payment intent, so a payment reported twice
+-- is counted once. amount and refunded are millionths of a US dollar.
+create table if not exists video_payments (
+  id text primary key,
+  session text not null,
+  user_id text not null references video_users(id),
+  amount integer not null,
+  refunded integer not null default 0,
+  created_at text not null
 );

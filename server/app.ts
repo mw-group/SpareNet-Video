@@ -10,13 +10,14 @@ import { credits, library } from './library.ts';
 import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
+import { StripeProblem, TOPUP_MAX, TOPUP_MIN, confirmTopUp, startTopUp, stripeHook, type Stripe } from './stripe.ts';
 
 export interface Deps extends Env {
   /** Checks a sign-in token of the shared SpareNets account system. Null when the token is not valid. */
   verifyAccount?: (token: string) => Promise<{ id: string; email: string; name: string } | null>;
   /** Address and publishable key of the account system, handed to the browser so it can show the sign-in form. */
   accounts?: { url: string; key: string };
-  /** Development only: sign in by e-mail alone and add test credits. Never set in production. */
+  /** Development only: sign in by e-mail alone and add test money. Never set in production. */
   devLogin?: boolean;
   /** E-mail addresses of the people who run the service. Only they reach /api/admin/. */
   admins?: string[];
@@ -24,6 +25,8 @@ export interface Deps extends Env {
   choices?: Partial<Record<Capability, Record<string, Adapter>>>;
   /** What the service itself has paid the model companies and the most it may pay, in millionths of a US dollar. */
   spend?: { limit: number; spent(): Promise<number> };
+  /** Paying into the balance. Without it the pages offer no top-up. */
+  stripe?: Stripe;
 }
 
 interface User { id: string; email: string; name: string }
@@ -97,6 +100,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
 
   if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS, chat: !!deps.planner, retake: !!deps.retake });
 
+  // Stripe reports payments and refunds here. It carries no session; its signature is what is checked.
+  if (post && path === '/api/stripe/hook') return deps.stripe ? stripeHook(deps.stripe, db, req, now) : json({ error: 'not_found' }, 404);
+
   if (post && path === '/api/session') {
     const b = await body();
     if (deps.devLogin && typeof b.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(b.email)) {
@@ -119,7 +125,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
 
   const user = await userOf(db, req, now);
   const isAdmin = !!user && !!deps.admins?.includes(user.email.toLowerCase());
-  if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null, admin: isAdmin });
+  if (get && path === '/api/me') return json({ user, balance: user ? await balanceOf(db, user.id) : null, admin: isAdmin, pay: !!deps.stripe });
   if (!user) throw new Problem('sign_in', 401);
   if (get && path === '/api/credits') return json(await credits(db, user.id));
   if (get && path === '/api/library') return json({ items: await library(db, user.id) });
@@ -133,9 +139,27 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   if (post && path === '/api/dev/topup') {
     if (!deps.devLogin) throw new Problem('not_found', 404);
     const amount = Number((await body()).amount);
-    if (!Number.isInteger(amount) || amount < 1 || amount > 100000) throw new Problem('bad_amount');
-    await topUp(db, user.id, amount, 'test credits', now.toISOString());
+    if (!Number.isInteger(amount) || amount < 1 || amount > 1_000_000_000) throw new Problem('bad_amount');
+    await topUp(db, user.id, amount, 'test money', now.toISOString());
     return json({ balance: await balanceOf(db, user.id) });
+  }
+
+  if (post && (path === '/api/topup' || path === '/api/topup/confirm')) {
+    if (!deps.stripe) throw new Problem('not_found', 404);
+    const b = await body();
+    try {
+      if (path === '/api/topup') {
+        const dollars = Number(b.dollars);
+        if (!Number.isInteger(dollars) || dollars < TOPUP_MIN || dollars > TOPUP_MAX) throw new Problem('bad_amount');
+        return json(await startTopUp(deps.stripe, user, dollars, url.origin));
+      }
+      const paid = await confirmTopUp(deps.stripe, db, user.id, String(b.session ?? ''), now.toISOString());
+      return json({ paid, balance: await balanceOf(db, user.id) });
+    } catch (e) {
+      if (!(e instanceof StripeProblem)) throw e;
+      console.error(e.message);
+      throw new Problem('pay_failed', 502);
+    }
   }
 
   if (path.startsWith('/api/admin/')) {
@@ -144,7 +168,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
 
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
-  if (get && path === '/api/estimate') return json({ credits: await estimate(deps, Number(url.searchParams.get('seconds'))) });
+  if (get && path === '/api/estimate') return json({ cost: await estimate(deps, Number(url.searchParams.get('seconds'))) });
   if (post && path === '/api/projects') {
     const b = await body();
     // "The same kind" as a shown film: how that one was made goes along under the new idea.

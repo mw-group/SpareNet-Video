@@ -9,7 +9,7 @@ export interface ComfyOptions {
   url: string;
   /** Reads a stored picture by the address the service keeps for it. */
   load: (file: string) => Promise<{ mime: string; bytes: Uint8Array } | null>;
-  /** Credits one second of video costs the user. */
+  /** US cents one second of video costs the user. */
   perSecond?: number;
   /** Picture area in megapixels. 0.4 is 864 x 480 for a wide picture. */
   megapixels?: number;
@@ -153,7 +153,7 @@ export function comfyVideo(options: ComfyOptions): Adapter {
   return {
     name: 'minimax-h3',
     limits: COMFY_LIMITS,
-    price: (ask) => perSecond * Math.ceil(ask.seconds ?? 5),
+    price: (ask) => perSecond * 10_000 * Math.ceil(ask.seconds ?? 5),
 
     async submit(ask) {
       const pictures: string[] = [];

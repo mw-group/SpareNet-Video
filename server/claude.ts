@@ -9,7 +9,7 @@ import type { Spend } from './spend.ts';
 import { ANGLES, CUTS, HANDBOOK, MOVES, PURPOSES, SIZES } from './craft.ts';
 
 /** `key` hands over the secret at the moment of a call: read from a file in development, from the platform's secrets when hosted. */
-export interface ClaudeOptions { key: () => string; spend: Spend; model?: string; credits?: number }
+export interface ClaudeOptions { key: () => string; spend: Spend; model?: string; /** US cents one script costs the user. */ cents?: number }
 
 // US dollars per million tokens. Keep in step with the provider's price page.
 const PRICES: Record<string, { input: number; output: number }> = {
@@ -101,7 +101,7 @@ export function claudeText(options: ClaudeOptions): Adapter {
     }
   };
 
-  return { name: model, limits: { refs: 0, seconds: 0 }, price: () => options.credits ?? 2, ...background('text', work) };
+  return { name: model, limits: { refs: 0, seconds: 0 }, price: () => (options.cents ?? 2) * 10_000, ...background('text', work) };
 }
 
 // ---------------------------------------------------------------------------------------------------

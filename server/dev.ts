@@ -19,6 +19,7 @@ import { ACCOUNTS } from './config.ts';
 import { tick, type Planner, type Relook, type Retake, type See } from './engine.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
+import { toDollars } from './ledger.ts';
 import { openaiImage } from './openai.ts';
 import { spendGuard, type Spend } from './spend.ts';
 
@@ -48,7 +49,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   if (existsSync(env)) process.loadEnvFile(env);
   const e = process.env;
   // Three polls before a stand-in job is done, so that the page shows work in progress for a moment.
-  const adapters = fakeAdapters({ polls: 3 });
+  const adapters = fakeAdapters({ polls: 3, unit: 10_000 });
   const limit = Number(e.VIDEO_SPEND_LIMIT_USD ?? 0);
   const spend = spendGuard(db, Math.round(limit * 1_000_000));
   const using: string[] = [];
@@ -116,6 +117,15 @@ export async function devApi(file?: string) {
   const { adapters, planner, relook, see, retake, choices, spend, admins } = realOrFake(db, files, here);
   const deps: Deps = { db, adapters, planner, relook, see, retake, choices, spend, admins, files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
+  // Top-up in development: a Stripe key file (a test-mode key) turns it on. Stripe cannot reach this machine,
+  // so a payment is put in when the user comes back from the payment page; the signing secret is optional.
+  const stripeKey = process.env.VIDEO_STRIPE_KEY_FILE;
+  if (stripeKey) {
+    const hookFile = process.env.VIDEO_STRIPE_HOOK_FILE;
+    deps.stripe = { key: keyIn(stripeKey), hook: hookFile ? keyIn(hookFile) : () => crypto.randomUUID() };
+  }
+
+  await toDollars(db);
   await applyModels(deps);
 
   // The worker: one round of the job queue every half second, never two rounds at once.

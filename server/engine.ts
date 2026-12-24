@@ -180,7 +180,7 @@ async function prepare(env: Env, node: NodeRow, project: ProjectRow, note: strin
 export const PER_SECOND = ['shot'];
 const PRICE_AS: Record<string, string> = { free_image: 'board', free_video: 'shot' };
 
-/** Credits for one request: what the people who run the service set for this kind of node, else the model's own price. */
+/** What one request costs the user: what the people who run the service set for this kind of node, else the model's own price. */
 export async function priceOf(env: Env, kind: string, ask: Ask): Promise<number> {
   // A picture or clip of the user's own costs what a storyboard picture or a shot costs.
   const as = PRICE_AS[kind] ?? kind;
@@ -505,7 +505,8 @@ async function advance(env: Env): Promise<number> {
 }
 
 async function fail(env: Env, job: JobRow, node: NodeRow, error: string) {
-  await release(env.db, job.user_id, job.held, job.id, at(env));
+  // A job that failed after all its tries is paid for like one that worked: the rule of the service.
+  await charge(env.db, job.user_id, job.held, job.id, at(env));
   await env.db.run(`update video_jobs set status = 'failed', error = ?, done_at = ? where id = ?`, error, at(env), job.id);
   // An earlier version, when there is one, stays in place and can still be confirmed.
   await env.db.run('update video_nodes set status = ?, error = ? where id = ?', node.version_id ? 'review' : 'failed', error, node.id);
@@ -784,7 +785,7 @@ export async function listProjects(env: Env, user: string) {
 /** Roughly how many shots a film of this length gets, and how many characters and places are assumed, for the estimate. */
 const TYPICAL = { shotSeconds: 6, characters: 2, scenes: 2 };
 
-/** About what a whole film of this length costs in credits, before there is a script to count from. */
+/** About what a whole film of this length costs, before there is a script to count from. */
 export async function estimate(env: Env, seconds: number): Promise<number> {
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
   const shots = Math.max(1, Math.round(seconds / TYPICAL.shotSeconds));

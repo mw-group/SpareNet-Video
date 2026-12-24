@@ -1,11 +1,11 @@
-// Two things a user looks at across all projects: where the credits went, and the pictures that can be used again.
+// Two things a user looks at across all projects: where the money went, and the pictures that can be used again.
 // This file has no Node imports.
 
 import type { Db } from './db.ts';
 import { balanceOf, type Balance } from './ledger.ts';
 
 /** Lines that change the balance. What is only set aside and freed again is not shown: it cancels out. */
-const SHOWN = ['topup', 'charge', 'adjust'];
+const SHOWN = ['topup', 'charge', 'adjust', 'refund'];
 
 export interface CreditLine { id: number; kind: string; amount: number; note: string; at: string; project: { id: string; title: string } | null; node: { kind: string; title: string } | null }
 

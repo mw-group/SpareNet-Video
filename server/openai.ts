@@ -13,7 +13,8 @@ export interface OpenAiOptions {
   load: (file: string) => Promise<{ mime: string; bytes: Uint8Array } | null>;
   model?: string;
   quality?: 'low' | 'medium' | 'high';
-  credits?: number;
+  /** US cents one picture costs the user. */
+  cents?: number;
   fetcher?: typeof fetch;
 }
 
@@ -86,5 +87,5 @@ export function openaiImage(options: OpenAiOptions): Adapter {
     }
   };
 
-  return { name: model, limits: { refs: 8, seconds: 0 }, price: () => options.credits ?? 4, ...background('image', work) };
+  return { name: model, limits: { refs: 8, seconds: 0 }, price: () => (options.cents ?? 4) * 10_000, ...background('image', work) };
 }

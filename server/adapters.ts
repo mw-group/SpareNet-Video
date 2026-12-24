@@ -32,7 +32,7 @@ export interface Adapter {
   name: string;
   /** What this model can take, so that the service cuts its requests to fit. */
   limits: { refs: number; seconds: number };
-  /** Credits one Ask costs, known before it runs. */
+  /** What one Ask costs the user, in millionths of a US dollar, known before it runs. */
   price(ask: Ask): number;
   submit(ask: Ask): Promise<string>;
   poll(ticket: string): Promise<Progress>;
@@ -47,6 +47,8 @@ export type Adapters = Record<Capability, Adapter>;
 export interface FakeOptions {
   /** How many times poll() says "running" before the work is done. */
   polls?: number;
+  /** What the stand-in prices are multiplied by. Tests count in ones; a page wants amounts that look like money. */
+  unit?: number;
   /** Return a reason to make an Ask fail. */
   fail?: (ask: Ask) => { error: string; refused?: boolean } | null;
 }
@@ -66,7 +68,7 @@ export function fakeAdapters(options: FakeOptions = {}): Adapters {
     return {
       name: 'fake-' + capability,
       limits: { refs: 4, seconds: 10 },
-      price: PRICE[capability],
+      price: (ask) => PRICE[capability](ask) * (options.unit ?? 1),
       async submit(ask) {
         const ticket = `${capability}-${++count}`;
         open.set(ticket, { ask, left: options.polls ?? 0 });

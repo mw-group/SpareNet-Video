@@ -120,7 +120,7 @@ test('too few credits: the job does not start and nothing is taken', async () =>
   assert.deepEqual(v.nodes.filter((n: any) => n.kind === 'character_design').map((n: any) => n.status).sort(), ['ready', 'review']);
 });
 
-test('credits are set aside while a job runs and freed when it fails', async () => {
+test('money is set aside while a job runs and is taken even when it fails', async () => {
   const s = setup({ polls: 1, fail: (ask: Ask) => (ask.task === 'script' ? { error: 'model down' } : null) });
   await s.signIn('a@dev.local', 100);
   const id = (await s.call('POST', '/api/projects', { idea: 'rain', seconds: 10 })).data.id;
@@ -129,7 +129,7 @@ test('credits are set aside while a job runs and freed when it fails', async () 
   assert.deepEqual((await s.call('GET', '/api/me')).data.balance, { balance: 100, held: 2, free: 98 });
   await s.work();
   const v = (await s.call('GET', '/api/projects/' + id)).data;
-  assert.deepEqual(v.balance, { balance: 100, held: 0, free: 100 });
+  assert.deepEqual(v.balance, { balance: 98, held: 0, free: 98 });
   assert.equal(v.nodes[0].status, 'failed');
   assert.equal(v.nodes[0].error, 'model down');
   const job = await s.db.get<{ tries: number }>('select tries from video_jobs');
@@ -492,7 +492,7 @@ test('the account check reads the name from the profile and turns a suspended ac
   assert.equal(await supabaseAccounts('https://acc', 'k', service([]))(''), null);
 });
 
-test('a model that cannot take the job counts as a try, and the credits come back in the end', async () => {
+test('a model that cannot take the job counts as a try, and the job is paid for once however many tries it took', async () => {
   const s = setup();
   await s.signIn('a@dev.local', 100);
   s.deps.adapters.text = { ...s.deps.adapters.text, submit: async () => { throw new Error('server is off'); } };
@@ -502,7 +502,7 @@ test('a model that cannot take the job counts as a try, and the credits come bac
   const v = (await s.call('GET', '/api/projects/' + id)).data;
   assert.equal(v.nodes[0].status, 'failed');
   assert.match(v.nodes[0].error, /server is off/);
-  assert.deepEqual(v.balance, { balance: 100, held: 0, free: 100 });
+  assert.deepEqual(v.balance, { balance: 98, held: 0, free: 98 });
 });
 
 test('a stored clip can be fetched in parts', async () => {
@@ -573,7 +573,7 @@ test('the video server gets pictures, a graph on the 17k+5 frame grid, and gives
   const load = async (f: string) => (f === 'svg' ? { mime: 'image/svg+xml', bytes: new Uint8Array([60]) } : { mime: 'image/png', bytes: new Uint8Array([1]) });
   const a = comfyVideo({ url: 'http://v/', load, fetcher });
   const ask: Ask = { capability: 'video', task: 'shot', prompt: 'go', seconds: 5, aspect: '16:9', refs: [{ file: 'svg', label: 'a stand-in' }, { file: 'png', label: 'the first frame' }] };
-  assert.equal(a.price(ask), 70);
+  assert.equal(a.price(ask), 700_000);
   const ticket = await a.submit(ask);
   assert.deepEqual(await a.poll(ticket), { state: 'running' });
   history.p1 = { status: { status_str: 'success', completed: true }, outputs: { save: { images: [{ filename: 'x.mp4', subfolder: 'video', type: 'output' }], animated: [true] } } };
@@ -774,7 +774,7 @@ test('the list of projects carries a cover, the step each one is at, and an esti
   assert.equal(b.film, null);
   assert.ok(b.changed_at >= b.created_at);
   // 12 seconds = 2 shots of 6: script 2 + music 7 + 6 character and 4 place pictures + 2 boards at 4 each + 12 seconds at 14.
-  assert.equal((await s.call('GET', '/api/estimate?seconds=12')).data.credits, 2 + 7 + 12 * 4 + 12 * 14);
+  assert.equal((await s.call('GET', '/api/estimate?seconds=12')).data.cost, 2 + 7 + 12 * 4 + 12 * 14);
   assert.equal((await s.call('GET', '/api/estimate?seconds=999')).status, 400);
 });
 
@@ -1200,4 +1200,76 @@ test('a video server behind a gate gets the token headers on every request, and 
   await withHeaders({ 'CF-Access-Client-Id': 'abc' }, base)('http://c/y');
   await withHeaders(undefined, base)('http://c/z');
   assert.deepEqual(seen, ['abc', 'abc', null]);
+});
+
+test('paying with Stripe adds to the balance once, and a refund there takes it back out', async () => {
+  const { signed } = await import('./stripe.ts');
+  const { toDollars } = await import('./ledger.ts');
+  const asked: { url: string; body: string }[] = [];
+  let session: any = null;
+  const go = (async (url: string | URL | Request, init?: RequestInit) => {
+    asked.push({ url: String(url), body: String(init?.body ?? '') });
+    assert.equal((init?.headers as Record<string, string>).authorization, 'Bearer sk_test_x');
+    if (String(url).endsWith('/checkout/sessions')) return new Response(JSON.stringify({ id: 'cs_test_abcdefghij', url: 'https://pay.example/1' }));
+    return new Response(JSON.stringify(session));
+  }) as typeof fetch;
+  const s = setup({}, { stripe: { key: () => 'sk_test_x', hook: () => 'whsec_x', go } });
+  await s.signIn();
+  assert.equal((await s.call('GET', '/api/me')).data.pay, true);
+  assert.equal((await s.call('POST', '/api/topup', { dollars: 4 })).data.error, 'bad_amount');
+  assert.equal((await s.call('POST', '/api/topup', { dollars: 10 })).data.url, 'https://pay.example/1');
+  const user = (await s.call('GET', '/api/me')).data.user.id;
+  const fields = new URLSearchParams(asked[0]!.body);
+  assert.deepEqual([fields.get('line_items[0][price_data][unit_amount]'), fields.get('line_items[0][price_data][currency]'), fields.get('metadata[kind]'), fields.get('metadata[user]')], ['1000', 'usd', 'video_topup', user]);
+  assert.equal(fields.get('success_url'), 'http://x/credits?paid={CHECKOUT_SESSION_ID}');
+
+  // Back from the payment page before Stripe says it is paid: nothing yet. Then paid: in, and only once.
+  session = { id: 'cs_test_abcdefghij', mode: 'payment', payment_status: 'unpaid', currency: 'usd', amount_total: 1000, payment_intent: 'pi_1', metadata: { kind: 'video_topup', user } };
+  assert.equal((await s.call('POST', '/api/topup/confirm', { session: 'cs_test_abcdefghij' })).data.paid, false);
+  session.payment_status = 'paid';
+  assert.deepEqual((await s.call('POST', '/api/topup/confirm', { session: 'cs_test_abcdefghij' })).data, { paid: true, balance: { balance: 10_000_000, held: 0, free: 10_000_000 } });
+  await s.call('POST', '/api/topup/confirm', { session: 'cs_test_abcdefghij' });
+
+  const now = new Date();
+  const hook = async (event: unknown, secret = 'whsec_x', t = Math.floor(now.getTime() / 1000)) => {
+    const body = JSON.stringify(event);
+    const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const v1 = [...new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${body}`)))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    assert.equal(await signed(secret, body, `t=${t},v1=${v1}`, now), t !== 1000);
+    return handle(new Request('http://x/api/stripe/hook', { method: 'POST', headers: { 'stripe-signature': `t=${t},v1=${v1}` }, body }), s.deps);
+  };
+  // The same payment reported by Stripe as well: still once. A wrong secret, an old message and someone else's payment change nothing.
+  assert.equal((await hook({ type: 'checkout.session.completed', data: { object: session } })).status, 200);
+  assert.equal((await hook({ type: 'checkout.session.completed', data: { object: { ...session, payment_intent: 'pi_2' } } }, 'whsec_other')).status, 400);
+  assert.equal((await hook({ type: 'checkout.session.completed', data: { object: { ...session, payment_intent: 'pi_3' } } }, 'whsec_x', 1000)).status, 400);
+  assert.equal((await hook({ type: 'checkout.session.completed', data: { object: { ...session, payment_intent: 'pi_4', metadata: { kind: 'router_topup', user } } } })).status, 200);
+  assert.equal((await s.call('GET', '/api/me')).data.balance.balance, 10_000_000);
+
+  // Six dollars are spent; a full refund can only take the four that are left, and says so. Reported twice: taken once.
+  await s.db.run(`insert into video_ledger (user_id, kind, amount, held, note, created_at) values (?, 'adjust', -6000000, 0, 'spent', '2026')`, user);
+  await hook({ type: 'charge.refunded', data: { object: { payment_intent: 'pi_1', amount_refunded: 300 } } });
+  assert.equal((await s.call('GET', '/api/me')).data.balance.balance, 1_000_000);
+  await hook({ type: 'charge.refunded', data: { object: { payment_intent: 'pi_1', amount_refunded: 1000 } } });
+  await hook({ type: 'charge.refunded', data: { object: { payment_intent: 'pi_1', amount_refunded: 1000 } } });
+  await hook({ type: 'charge.refunded', data: { object: { payment_intent: 'pi_unknown', amount_refunded: 1000 } } });
+  assert.equal((await s.call('GET', '/api/me')).data.balance.balance, 0);
+  const last = await s.db.get<{ note: string; amount: number }>(`select note, amount from video_ledger where kind = 'refund' order by id desc`);
+  assert.deepEqual([last?.amount, last?.note], [-1_000_000, 'stripe:pi_1 (6000000 already spent)']);
+  assert.equal((await s.call('GET', '/api/credits')).data.lines.filter((l: any) => l.kind === 'refund').length, 2);
+
+  // Without Stripe set up there is no top-up at all.
+  const bare = setup();
+  await bare.signIn();
+  assert.equal((await bare.call('GET', '/api/me')).data.pay, false);
+  assert.equal((await bare.call('POST', '/api/topup', { dollars: 10 })).status, 404);
+  assert.equal((await handle(new Request('http://x/api/stripe/hook', { method: 'POST', body: '{}' }), bare.deps)).status, 404);
+
+  // Old balances counted in credits become cents, once.
+  const old = setup();
+  await old.signIn('a@dev.local', 150);
+  await old.db.run(`insert into video_settings (key, value) values ('price.board', '6')`);
+  await toDollars(old.db);
+  await toDollars(old.db);
+  assert.equal((await old.call('GET', '/api/me')).data.balance.balance, 1_500_000);
+  assert.equal((await old.db.get<{ value: string }>(`select value from video_settings where key = 'price.board'`))?.value, '60000');
 });

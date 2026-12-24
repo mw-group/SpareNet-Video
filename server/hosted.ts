@@ -28,10 +28,13 @@ export interface Settings {
   VIDEO_SPEND_LIMIT_USD?: string;
   /** E-mail addresses of the people who run the service, separated by commas. */
   VIDEO_ADMINS?: string;
+  /** Stripe: the secret key and the signing secret of our own endpoint. Without both there is no top-up. */
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
 }
 
 export function hosted(db: Db, files: Files, s: Settings): Deps {
-  const adapters = fakeAdapters({ polls: 3 });
+  const adapters = fakeAdapters({ polls: 3, unit: 10_000 });
   const choices: Partial<Record<Capability, Record<string, Adapter>>> = {};
   // The real model, when there is one, comes first: the first choice is the one used until an admin picks another.
   const offer = (c: Capability, ...real: Adapter[]) => {
@@ -48,6 +51,12 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
     verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key),
     admins: (s.VIDEO_ADMINS ?? '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean),
   };
+
+  if (s.STRIPE_SECRET_KEY && s.STRIPE_WEBHOOK_SECRET) {
+    const key = s.STRIPE_SECRET_KEY;
+    const hook = s.STRIPE_WEBHOOK_SECRET;
+    deps.stripe = { key: () => key, hook: () => hook };
+  }
 
   if (limit > 0 && s.ANTHROPIC_API_KEY) {
     const key = s.ANTHROPIC_API_KEY;
