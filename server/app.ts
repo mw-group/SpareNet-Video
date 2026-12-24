@@ -4,6 +4,7 @@
 
 import type { Db } from './db.ts';
 import { admin } from './admin.ts';
+import { blueprint, publish, works } from './works.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
 import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
@@ -73,6 +74,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   const body = async () => { try { return (await req.json()) as Record<string, unknown>; } catch { return {}; } };
   let m: RegExpMatchArray | null;
 
+  // The films shown to everyone, signed in or not.
+  if (get && path === '/api/works') return json({ works: await works(db) });
+
   // Pictures and clips made locally. Addresses are unguessable; the files carry nothing but what was generated.
   if (get && (m = path.match(/^\/api\/files\/([0-9a-f-]{36})$/))) {
     const f = await deps.files.get(path);
@@ -141,7 +145,12 @@ async function route(req: Request, deps: Deps): Promise<Response> {
 
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
   if (get && path === '/api/estimate') return json({ credits: await estimate(deps, Number(url.searchParams.get('seconds'))) });
-  if (post && path === '/api/projects') return json({ id: await createProject(deps, user.id, await body()) });
+  if (post && path === '/api/projects') {
+    const b = await body();
+    // "The same kind" as a shown film: how that one was made goes along under the new idea.
+    const like = typeof b.like === 'string' && /^[0-9a-f-]{36}$/.test(b.like) ? await blueprint(db, user.id, b.like) : '';
+    return json({ id: await createProject(deps, user.id, b, like) });
+  }
 
   if ((m = path.match(/^\/api\/projects\/([0-9a-f-]{36})(?:\/(run-step|confirm-step))?$/))) {
     if (get && !m[2]) return json(await view(deps, user.id, m[1]));
@@ -157,6 +166,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/auto$/))) {
     return json(await autopilot(deps, user.id, m[1], (await body()).stop === true));
+  }
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/publish$/))) {
+    return json(await publish(db, user.id, m[1], (await body()).remove === true, now.toISOString()));
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/copy$/))) {
     return json(await copyProject(deps, user.id, m[1], await body()));

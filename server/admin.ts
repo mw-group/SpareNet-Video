@@ -7,6 +7,7 @@ import type { Deps } from './app.ts';
 import { PER_SECOND, Problem, cancelJob, viewAny } from './engine.ts';
 import { adjust, balanceOf } from './ledger.ts';
 import { CAPABILITY } from './steps.ts';
+import { setWorkState, works } from './works.ts';
 
 const CAPABILITIES: Capability[] = ['text', 'image', 'video', 'sound', 'compose'];
 
@@ -53,6 +54,9 @@ export async function admin(deps: Deps, method: string, path: string, query: URL
       spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
     };
   }
+
+  if (get && path === 'works') return { works: await works(db, true) };
+  if (post && (m = path.match(/^works\/([0-9a-f-]{36})$/))) { await setWorkState(db, m[1], body.state); return { ok: true }; }
 
   if (get && path === 'users') {
     return { users: await db.all(`select u.id, u.email, u.name, u.created_at,

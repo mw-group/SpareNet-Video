@@ -54,6 +54,7 @@ Rules:
 - Write "look", "picture", "camera", "sound" and "voice" in English, because the picture models follow English best. Write "title", names, "lines" and "caption" in the language of the idea.
 - Follow the requested style in the looks you describe. If a change is asked for, apply it and keep everything else that worked.
 - The idea may come with notes on who the film is for, the feeling it should leave, the lead and what the lead wants, the ending, pictures that must appear, and a way of telling the story ("Storytelling"). Treat them as the maker's wishes and build the film around them; a way of telling that is asked for shapes the order and content of the shots.
+- The idea may also come with a "Blueprint": the shot plan of a film the maker liked, as numbered entries "seconds size/angle/move/cut/purpose". Follow it: the same number of shots in the same order, each with the planned size, angle, move, cut and purpose, and the planned lengths (scaled in proportion when the film's length differs). The blueprint says nothing about content: every character, place, action and line comes from the idea alone.
 
 ${HANDBOOK}`;
 

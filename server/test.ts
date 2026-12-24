@@ -1104,3 +1104,47 @@ test('a project is copied whole or with its setting only, at no charge, and the 
   await other.signIn('b@dev.local');
   assert.equal((await s.call('POST', '/api/projects/00000000-0000-0000-0000-000000000000/copy', {})).status, 404);
 });
+
+test('a finished film is offered, shown by the people who run the service, and another maker starts the same kind from it', async () => {
+  const s = setup({}, { admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 5000);
+  const open = (await s.call('POST', '/api/projects', { idea: 'a dog learns to swim\n\nStorytelling: End quietly.', seconds: 20 })).data.id;
+  assert.equal((await s.call('POST', `/api/projects/${open}/publish`, {})).data.error, 'no_film');
+  const id = await drive(s, 'final', open);
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.work, null);
+  assert.equal((await s.call('POST', `/api/projects/${id}/publish`, {})).data.state, 'pending');
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.work, 'pending');
+  assert.deepEqual((await s.call('GET', '/api/works')).data.works, []);
+  assert.equal((await s.call('GET', '/api/admin/works')).status, 404);
+
+  // Not shown yet: nobody else can build on it.
+  const other = setup();
+  Object.assign(other.deps, s.deps);
+  await other.call('POST', '/api/session', { email: 'b@dev.local' });
+  assert.equal((await other.call('POST', '/api/projects', { idea: 'a bird builds a nest', seconds: 20, like: id })).status, 404);
+
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  const waiting = (await boss.call('GET', '/api/admin/works')).data.works;
+  assert.deepEqual(waiting.map((w: any) => [w.id, w.state, w.by]), [[id, 'pending', 'a@dev.local']]);
+  await boss.call('POST', '/api/admin/works/' + id, { state: 'shown' });
+
+  // Anyone, signed in or not, sees it: the idea as typed, the film, no notes.
+  const anyone = setup();
+  Object.assign(anyone.deps, s.deps);
+  const shown = (await anyone.call('GET', '/api/works')).data.works;
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].idea, 'a dog learns to swim');
+  assert.ok(shown[0].film && shown[0].shots > 0);
+  assert.equal(shown[0].by, undefined);
+
+  const mine = (await other.call('POST', '/api/projects', { idea: 'a bird builds a nest', seconds: 20, like: id })).data.id;
+  const idea = (await other.call('GET', '/api/projects/' + mine)).data.project.idea as string;
+  assert.ok(idea.startsWith('a bird builds a nest\n\nStorytelling: End quietly.\nBlueprint: 1) '));
+  assert.ok(!idea.includes('dog'));
+  assert.equal((await other.call('GET', '/api/projects/' + mine)).data.project.title, 'a bird builds a nest');
+
+  await s.call('POST', `/api/projects/${id}/publish`, { remove: true });
+  assert.deepEqual((await anyone.call('GET', '/api/works')).data.works, []);
+});

@@ -88,7 +88,8 @@ const nodesOf = (env: Env, project: string) => env.db.all<NodeRow>('select * fro
 const needsOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.on_id where d.node_id = ? order by d.rowid', node);
 const usersOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.node_id where d.on_id = ?', node);
 
-export async function createProject(env: Env, user: string, input: { idea?: unknown; style?: unknown; aspect?: unknown; seconds?: unknown }): Promise<string> {
+/** `more` is added under the idea as it is: lines the service itself writes for the script model, not counted against the idea's length. */
+export async function createProject(env: Env, user: string, input: { idea?: unknown; style?: unknown; aspect?: unknown; seconds?: unknown }, more = ''): Promise<string> {
   const idea = typeof input.idea === 'string' ? input.idea.trim() : '';
   const style = typeof input.style === 'string' ? input.style.trim().slice(0, 200) : '';
   const aspect = typeof input.aspect === 'string' && ASPECTS.includes(input.aspect) ? input.aspect : '16:9';
@@ -96,7 +97,7 @@ export async function createProject(env: Env, user: string, input: { idea?: unkn
   if (idea.length < 2 || idea.length > 2000) throw new Problem('bad_idea');
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
   const project = id();
-  await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, idea.slice(0, 40), idea, style || 'animation', aspect, seconds, at(env));
+  await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, idea.slice(0, 40), more ? `${idea}${idea.includes('\n\n') ? '\n' : '\n\n'}${more}` : idea, style || 'animation', aspect, seconds, at(env));
   await env.db.run(`insert into video_nodes (id, project_id, step, kind, key, title, status, sort) values (?, ?, 'script', 'script', ?, '', 'ready', 0)`, id(), project, SCRIPT_KEY);
   await say(env, project, 'system', 'created');
   if ((input as { auto?: unknown }).auto === true) await autopilot(env, user, project);
@@ -269,7 +270,7 @@ async function reconcile(env: Env, project: string, script: Script) {
 /** Takes a whole project away. Only for a copy that could not be finished. */
 async function dropProject(env: Env, project: string) {
   for (const n of await nodesOf(env, project)) await drop(env, n);
-  for (const table of ['video_messages', 'video_pilot']) await env.db.run(`delete from ${table} where project_id = ?`, project);
+  for (const table of ['video_messages', 'video_pilot', 'video_works']) await env.db.run(`delete from ${table} where project_id = ?`, project);
   await env.db.run('delete from video_projects where id = ?', project);
 }
 
@@ -847,7 +848,8 @@ export async function view(env: Env, user: string, projectId: string) {
   const script = await scriptOf(env, projectId);
   const advice = script ? review(script, project.seconds) : [];
   const auto = { on: !!(await env.db.get('select 1 from video_pilot where project_id = ?', projectId)), cost: await pilotCost(env, project, nodes), left: (await pilotNodes(env, nodes)).filter((n) => n.status !== 'confirmed').length };
-  return { auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
+  const work = (await env.db.get<{ state: string }>('select state from video_works where project_id = ?', projectId))?.state ?? null;
+  return { work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {

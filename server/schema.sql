@@ -144,6 +144,14 @@ create table if not exists video_pilot (
   project_id text primary key references video_projects(id)
 );
 
+-- Finished films their makers offered to be shown to everyone. Only the ones the people who run the
+-- service set to 'shown' appear on the public pages.
+create table if not exists video_works (
+  project_id text primary key references video_projects(id),
+  state text not null,
+  at text not null
+);
+
 -- What a node was (to confirm, or confirmed) before it went out of date, so that it can go back to that
 -- when it turns out that nothing it was made from has changed after all.
 create table if not exists video_was (
