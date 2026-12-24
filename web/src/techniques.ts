@@ -1,13 +1,18 @@
 // Ways of filming and of telling that directors use again and again, each explained for someone who has
 // never made a film: what it is, what it does to the viewer, when to reach for it.
 // A shot technique sets a shot's choices; a film technique is a wish handed to the script model.
-// Each has a preview picture at /techniques/<id>.jpg; `draw` is what that picture shows.
+// A join is how one shot is tied to the next; its id is the value of a shot's "cut" field.
+// Each has a preview picture at /techniques/<id>.jpg (a join's at /techniques/join_<id>.jpg); `draw` is what that picture shows.
 
 type W = { ja: string; zh: string; en: string };
 const w = (ja: string, zh: string, en: string): W => ({ ja, zh, en });
 
 export interface ShotTechnique { id: string; name: W; does: W; when: W; size: string; angle: string; move: string; camera: string }
 export interface FilmTechnique { id: string; name: W; does: W; when: W; words: string; draw: string }
+
+/** A way of joining a shot to the one before it. */
+export interface Join { id: string; name: W; does: W; when: W; draw: string }
+const join = (id: string, name: W, does: W, when: W, draw: string): Join => ({ id, name, does, when, draw });
 
 const shot = (id: string, size: string, angle: string, move: string, camera: string, name: W, does: W, when: W): ShotTechnique => ({ id, name, does, when, size, angle, move, camera });
 const film = (id: string, name: W, does: W, when: W, words: string, draw: string): FilmTechnique => ({ id, name, does, when, words, draw });
@@ -154,4 +159,39 @@ export const FILM_TECHNIQUES: FilmTechnique[] = [
     w('プレゼント、思い出、受けつぐ物の話。', '礼物、回忆、传承的故事。', 'Gifts, memories, things handed on.'),
     'Choose one object and let it appear in every shot, passing from hand to hand or changing, so that it ties the whole film together.',
     'frame 1 a red scarf being knitted by an old woman; frame 2 a child wearing the same red scarf in snow; frame 3 the same red scarf wrapped around a snowman'),
+];
+
+export const JOINS: Join[] = [
+  join('fade', w('黒からふわっと', '从黑里淡入', 'Out of black'),
+    w('時間や場所が大きく変わったことが伝わる。ひと呼吸おける。', '告诉观众时间或地点有了大的跳跃，也让人喘口气。', 'Tells of a real jump in time or place, and gives a breath.'),
+    w('最初のカット、または「次の日」「別の場所」に移るとき。', '全片第一个镜头，或者跳到“第二天”“另一个地方”时。', 'The first shot, or moving to "the next day" or "somewhere else".'),
+    'frame 1 a hillside village at dusk, frame 2 completely black, frame 3 the same village on a bright morning rising out of darkness, its edges still dark'),
+  join('dissolve', w('ゆっくり重ねる', '叠化', 'Dissolve'),
+    w('前の絵が次の絵にとけていく。時間がやさしく流れる感じ。', '前一个画面慢慢化成后一个，时间像水一样流过去。', 'One picture melts into the next; time flows gently.'),
+    w('時間がたったとき、思い出に入るとき、静かな場面の切り替えに。', '表示过了一段时间、进入回忆，或安静场面的转换。', 'Time passing, entering a memory, a quiet change.'),
+    'frame 1 a girl planting a seed in a pot, frame 2 the same framing with two pictures overlaid half transparent, the girl with the seed and a tall sunflower, frame 3 the tall sunflower in the same pot'),
+  join('flash', w('白く光ってつなぐ', '闪白', 'Flash of white'),
+    w('一瞬まっ白になる。夢・思い出・強いおどろきの合図。', '画面闪成一片白，是回忆、梦境或强烈冲击的信号。', 'The screen goes white for a moment: a memory, a dream, a shock.'),
+    w('回想に入る・出るとき、はっとする瞬間に。使いすぎない。', '进入或退出回忆、猛然一惊的瞬间。不要多用。', 'Into or out of a memory, a sudden shock. Use rarely.'),
+    'frame 1 a boy staring at an old photograph, frame 2 almost entirely white with only faint outlines, frame 3 the same boy much younger running on a summer beach, slightly overexposed'),
+  join('wipe', w('横からぬぐう', '划像', 'Wipe'),
+    w('新しい絵が横から入ってきて、前の絵をぬぐい取る。軽くて楽しい。', '新画面从一侧扫进来，把旧画面擦掉，轻快、有趣。', 'The new picture sweeps in from the side; light and playful.'),
+    w('「そのころ別の場所では」と場面を変えるとき。明るい作品に。', '“与此同时，另一边”这样换场时。适合轻松的片子。', '"Meanwhile, elsewhere". Suits a light film.'),
+    'frame 1 a cat sleeping on a roof, frame 2 the picture split by one straight vertical line, the left part a busy fish market and the right part still the cat on the roof, frame 3 the busy fish market filling the frame'),
+  join('slide', w('押し出してつなぐ', '滑动推出', 'Slide'),
+    w('新しい絵が前の絵を押し出す。いきおいよく場所が変わる。', '新画面把旧画面整个推出去，换地点换得干脆有劲。', 'The new picture pushes the old one out; a change of place with energy.'),
+    w('旅の途中、テンポよく次々に場所を見せたいとき。', '旅途中，想一个接一个利落地换地点时。', 'On a journey, to show place after place at a brisk pace.'),
+    'frame 1 a train window with mountains, frame 2 two pictures side by side as if on one moving strip, half of the mountains leaving on the left and half of a seaside town arriving on the right, frame 3 the seaside town'),
+  join('match', w('形をそろえてつなぐ', '匹配剪辑', 'Match cut'),
+    w('前のカットの形と、次のカットの形をそろえる。はっとする気持ちよさ。', '前一个镜头的形状和后一个镜头的形状对上，接得漂亮，让人眼前一亮。', 'A shape at the end of one shot is repeated at the start of the next: a small delight.'),
+    w('二つのものを結びつけたいとき。丸い月 → 丸い皿、のように。', '想把两样东西联系起来时，比如圆月接圆盘子。', 'To tie two things together: a round moon, then a round plate.'),
+    'frame 1 a full moon in the centre of a night sky, frame 2 a round white plate seen from directly above in exactly the same position and size, frame 3 a family eating at the table around that plate'),
+  join('action', w('動きでつなぐ', '动作接动作', 'Cut on action'),
+    w('動きの途中で切り替えると、つなぎ目が見えなくなる。', '在动作进行到一半时切换，观众几乎看不出接缝。', 'Cutting in the middle of a movement hides the join.'),
+    w('立ち上がる、ドアを開ける、投げる、など動きのある場面に。', '起身、开门、扔东西这类有动作的地方。', 'Standing up, opening a door, throwing.'),
+    'frame 1 wide view of a girl beginning to push open a heavy wooden door, frame 2 close view from the other side of the door swinging open with her hand on it, frame 3 the girl stepping through into a bright garden'),
+  join('cover', w('さえぎってつなぐ', '遮挡转场', 'Wipe by cover'),
+    w('何かがカメラの前を横切り、かくれた一瞬に場面が変わる。', '有东西从镜头前划过，趁遮住画面的一瞬间换了场。', 'Something passes the lens, and behind it the scene has changed.'),
+    w('人ごみ、通りすぎる電車、柱のかげなど。さりげなく場所を変えたいとき。', '人群、驶过的电车、柱子后面。想不着痕迹地换地点时。', 'A crowd, a passing train, a pillar: to change place without a seam.'),
+    'frame 1 a boy standing on a station platform, frame 2 a dark blurred train rushing past very close and covering almost the whole frame, frame 3 the same boy now standing on a quiet country road as the blur clears'),
 ];

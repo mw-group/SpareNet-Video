@@ -117,7 +117,7 @@ export function ListPage({ config }: { config: Config }) {
               </div>
             )}
             {from && <p className="mb-2 rounded-xl bg-pri-s px-3 py-2 text-xs text-ink">{t('tpl.filled', { name: from.title[lang] })}</p>}
-            <textarea className={cx(inputClass, 'h-28 resize-none border-transparent bg-transparent px-1 text-base focus:border-transparent')} aria-label={t('new.idea')} placeholder={t('new.idea')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
+            <textarea className={cx(inputClass, 'h-28 resize-none border-transparent bg-transparent px-1 text-base focus:border-transparent')} aria-label={t('new.idea')} placeholder={t('new.ideaHint')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
             <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
               <span className="inline-flex items-center gap-1 text-xs text-mute"><Sparkles size={13} aria-hidden />{t('new.try')}</span>
               {EXAMPLES.map((k) => (

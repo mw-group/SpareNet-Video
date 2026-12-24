@@ -13,7 +13,7 @@ export const FIELD_NAME: Record<CraftField, W> = {
   size: w('どのくらい寄るか', '离多近', 'How close'),
   angle: w('どこから見るか', '从哪儿看', 'Seen from'),
   move: w('カメラの動き', '镜头怎么动', 'Camera movement'),
-  cut: w('始まり方', '怎么开始', 'How it begins'),
+  cut: w('つなぎ方', '接法', 'Join'),
   purpose: w('このカットの役目', '这个镜头的任务', 'What it is for'),
 };
 
@@ -45,6 +45,13 @@ export const CRAFT: Record<CraftField, Record<string, { name: W; does: W }>> = {
   cut: {
     cut: { name: w('そのまま切り替え', '直接切换', 'Straight cut'), does: w('ふつうのつなぎ方。テンポが保てる。', '最普通的接法，节奏不断。', 'The ordinary join; keeps the pace.') },
     fade: { name: w('黒からふわっと', '从黑里淡入', 'Out of black'), does: w('時間や場所が大きく変わるとき、または最初のカットに。', '时间或地点有大的跳跃时，或者全片第一个镜头。', 'For the first shot, or a real jump in time or place.') },
+    dissolve: { name: w('ゆっくり重ねる', '叠化', 'Dissolve'), does: w('前の絵が次の絵にとけていく。時間がやさしく流れる感じ。', '前一个画面慢慢化成后一个，时间像水一样流过去。', 'One picture melts into the next; time flows gently.') },
+    flash: { name: w('白く光ってつなぐ', '闪白', 'Flash of white'), does: w('一瞬まっ白になる。夢・思い出・強いおどろきの合図。', '画面闪成一片白，是回忆、梦境或强烈冲击的信号。', 'The screen goes white for a moment: a memory, a dream, a shock.') },
+    wipe: { name: w('横からぬぐう', '划像', 'Wipe'), does: w('新しい絵が横から入ってきて、前の絵をぬぐい取る。軽くて楽しい。', '新画面从一侧扫进来，把旧画面擦掉，轻快、有趣。', 'The new picture sweeps in from the side; light and playful.') },
+    slide: { name: w('押し出してつなぐ', '滑动推出', 'Slide'), does: w('新しい絵が前の絵を押し出す。いきおいよく場所が変わる。', '新画面把旧画面整个推出去，换地点换得干脆有劲。', 'The new picture pushes the old one out; a change of place with energy.') },
+    match: { name: w('形をそろえてつなぐ', '匹配剪辑', 'Match cut'), does: w('前のカットの形と、次のカットの形をそろえる。はっとする気持ちよさ。', '前一个镜头的形状和后一个镜头的形状对上，接得漂亮，让人眼前一亮。', 'A shape at the end of one shot is repeated at the start of the next: a small delight.') },
+    action: { name: w('動きでつなぐ', '动作接动作', 'Cut on action'), does: w('動きの途中で切り替えると、つなぎ目が見えなくなる。', '在动作进行到一半时切换，观众几乎看不出接缝。', 'Cutting in the middle of a movement hides the join.') },
+    cover: { name: w('さえぎってつなぐ', '遮挡转场', 'Wipe by cover'), does: w('何かがカメラの前を横切り、かくれた一瞬に場面が変わる。', '有东西从镜头前划过，趁遮住画面的一瞬间换了场。', 'Something passes the lens, and behind it the scene has changed.') },
   },
   purpose: {
     place: { name: w('場所を見せる', '交代环境', 'Show the place'), does: w('', '', '') },
