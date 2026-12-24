@@ -530,6 +530,7 @@ const TEXTS = {
   'dash.calls': { ja: '{n} 回', zh: '{n} 次', en: '{n} calls' },
   'dash.top': { ja: '利用額の多いユーザー', zh: '消耗最多的用户', en: 'Top users by usage' },
   'dash.lastFailed': { ja: '最近の失敗', zh: '最近失败的任务', en: 'Latest failures' },
+  'admin.absent': { ja: '未接続（この工程は行いません）', zh: '未接入（这一步不做）', en: 'Not connected (this step is skipped)' },
   'admin.admins': { ja: '管理者', zh: '管理员', en: 'Staff' },
   'admin.log': { ja: '操作ログ', zh: '操作日志', en: 'Activity log' },
   'admin.level': { ja: 'レベル', zh: '等级', en: 'Level' },

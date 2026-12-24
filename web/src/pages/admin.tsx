@@ -210,7 +210,7 @@ function Project({ id }: { id: string }) {
 
 interface Settings {
   prices: { kind: string; capability: string; perSecond: boolean; own: number; set: number | null }[];
-  models: { capability: string; current: string; choices: string[]; chosen: string | null }[];
+  models: { capability: string; absent?: boolean; current: string; choices: string[]; chosen: string | null }[];
   spend: SpendNow | null;
 }
 function SettingsTab() {
@@ -233,7 +233,7 @@ function SettingsTab() {
             <div key="c" className="flex flex-wrap gap-2">
               {m.choices.map((c) => <button key={c} type="button" onClick={() => { if (c !== m.chosen) void send('models', { capability: m.capability, name: c }); }} className={cx('h-8 rounded-full px-3 text-xs', c === m.chosen ? 'bg-pri text-pri-ink' : 'bg-soft text-dim hover:text-ink')}>{c}</button>)}
             </div>
-          ) : <span key="o">{m.current} <span className="text-xs text-mute">（{t('admin.only')}）</span></span>,
+          ) : m.absent ? <span key="a" className="text-mute">{t('admin.absent')}</span> : <span key="o">{m.current} <span className="text-xs text-mute">（{t('admin.only')}）</span></span>,
         ])} />
       <H>{t('admin.prices')}</H>
       <p className="mb-3 text-xs text-mute">{t('admin.pricesHint')}</p>
