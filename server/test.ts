@@ -464,7 +464,7 @@ test('a shared account signs in with its token; a wrong token does not', async (
   assert.equal((await s.call('POST', '/api/session', { token: 'bad' })).status, 401);
   assert.equal((await s.call('GET', '/api/me')).data.user, null);
   assert.equal((await s.call('POST', '/api/session', { token: 'good' })).status, 200);
-  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { ...who, avatar: null, face: null });
+  assert.deepEqual(bare((await s.call('GET', '/api/me')).data.user), { ...who, avatar: null, face: null });
   // Signing in again keeps the same user and takes a changed name over.
   who.name = 'Aki K';
   await s.call('POST', '/api/session', { token: 'good' });
@@ -481,12 +481,12 @@ test('the account check reads the name from the profile and turns a suspended ac
   const service = (profile: object[], ok = true) => (async (input: any, init?: any) => {
     const url = String(input);
     seen.push(url + ' ' + init.headers.authorization);
-    if (url.endsWith('/auth/v1/user')) return ok ? Response.json({ id: 'u1', email: 'a@x.jp', user_metadata: { name: 'Meta' } }) : new Response('{}', { status: 401 });
+    if (url.endsWith('/auth/v1/user')) return ok ? Response.json({ id: 'u1', email: 'a@x.jp', user_metadata: { name: 'Meta' }, app_metadata: { provider: 'custom:line' } }) : new Response('{}', { status: 401 });
     return Response.json(profile);
   }) as typeof fetch;
-  assert.deepEqual(await supabaseAccounts('https://acc', 'k', service([{ display_name: 'Shown', banned_at: null }]))('t1'), { id: 'u1', email: 'a@x.jp', name: 'Shown' });
+  assert.deepEqual(await supabaseAccounts('https://acc', 'k', service([{ display_name: 'Shown', banned_at: null }]))('t1'), { id: 'u1', email: 'a@x.jp', name: 'Shown', by: 'line' });
   assert.equal(seen[0], 'https://acc/auth/v1/user Bearer t1');
-  assert.deepEqual(await supabaseAccounts('https://acc', 'k', service([]))('t1'), { id: 'u1', email: 'a@x.jp', name: 'Meta' });
+  assert.deepEqual(await supabaseAccounts('https://acc', 'k', service([]))('t1'), { id: 'u1', email: 'a@x.jp', name: 'Meta', by: 'line' });
   assert.equal(await supabaseAccounts('https://acc', 'k', service([{ display_name: 'X', banned_at: '2026-01-01' }]))('t1'), null);
   assert.equal(await supabaseAccounts('https://acc', 'k', service([], false))('t1'), null);
   assert.equal(await supabaseAccounts('https://acc', 'k', service([]))(''), null);
@@ -1304,10 +1304,10 @@ test('a user chooses the name and the face shown here, and signing in again does
   assert.equal(saved.name, 'Mika K');
   assert.match(saved.avatar, /^\/api\/files\/[0-9a-f-]{36}$/);
   await s.signIn('mika@dev.local');
-  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { id: saved.id, email: 'mika@dev.local', name: 'Mika K', avatar: saved.avatar, face: null });
+  assert.deepEqual(bare((await s.call('GET', '/api/me')).data.user), { id: saved.id, email: 'mika@dev.local', name: 'Mika K', avatar: saved.avatar, face: null });
   // Only the name changes; then the face goes; an empty name falls back to the account's own.
   assert.equal((await s.call('POST', '/api/profile', { name: 'M' })).data.user.avatar, saved.avatar);
-  assert.deepEqual((await s.call('POST', '/api/profile', { name: '', avatar: null })).data.user, { id: saved.id, email: 'mika@dev.local', name: 'mika', avatar: null, face: null });
+  assert.deepEqual(bare((await s.call('POST', '/api/profile', { name: '', avatar: null })).data.user), { id: saved.id, email: 'mika@dev.local', name: 'mika', avatar: null, face: null });
   // A drawn face is kept as its choices; it takes the place of a picture, and odd fields are refused.
   const face = { sex: 'woman', hairStyle: 'womanLong', bgColor: 'linear-gradient(45deg, #1729ff 0%, #ff56f7 100%)', isGradient: true };
   assert.deepEqual((await s.call('POST', '/api/profile', { face })).data.user.face, face);
@@ -1316,4 +1316,25 @@ test('a user chooses the name and the face shown here, and signing in again does
   assert.equal((await s.call('POST', '/api/profile', { face: null })).data.user.face, null);
   const out = setup();
   assert.equal((await out.call('POST', '/api/profile', { name: 'x' })).status, 401);
+});
+
+/** A user as /api/me gives it, without what they tell about themselves. */
+function bare(user: Record<string, unknown>) { const { about: _about, ...rest } = user; return rest; }
+
+test('a person tells a little about themselves; the page also learns when they joined and last signed in', async () => {
+  const s = setup({}, { accounts: { url: 'https://accounts.example', key: 'k' }, verifyAccount: async (token) => (token === 'good' ? { id: 'u9', email: 'n@x.jp', name: 'Nao', by: 'google' } : null) });
+  assert.equal((await s.call('POST', '/api/session', { token: 'good' })).status, 200);
+  const first = (await s.call('GET', '/api/me')).data.user.about;
+  assert.deepEqual([first.bio, first.country, first.role, first.by], ['', '', '', 'google']);
+  assert.match(first.joined, /^\d{4}-\d\d-\d\dT/);
+  assert.equal(first.seen, first.joined);
+  const told = { bio: ' Short films about cats ', country: 'JP', city: 'Saitama', role: 'creator', use: 'story', level: 'new' };
+  const about = (await s.call('POST', '/api/profile', told)).data.user.about;
+  assert.deepEqual([about.bio, about.country, about.city, about.role, about.use, about.level, about.by], ['Short films about cats', 'JP', 'Saitama', 'creator', 'story', 'new', 'google']);
+  for (const bad of [{ country: 'Japan' }, { role: 'king' }, { use: 3 }, { level: 'x' }, { bio: 'x'.repeat(161) }, { city: 'x'.repeat(61) }]) assert.equal((await s.call('POST', '/api/profile', bad)).data.error, 'bad_profile');
+  // Saving one thing keeps the rest; an empty answer takes one back; signing in again keeps all of it.
+  assert.equal((await s.call('POST', '/api/profile', { city: '' })).data.user.about.country, 'JP');
+  await s.call('POST', '/api/session', { token: 'good' });
+  const again = (await s.call('GET', '/api/me')).data.user;
+  assert.deepEqual([again.about.city, again.about.role, again.about.joined, again.name], ['', 'creator', first.joined, 'Nao']);
 });

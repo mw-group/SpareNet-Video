@@ -14,6 +14,15 @@ create table if not exists video_profiles (
   user_id text primary key references video_users(id),
   name text not null default '',
   avatar text,
+  bio text not null default '',
+  country text not null default '',
+  city text not null default '',
+  role text not null default '',
+  use text not null default '',
+  level text not null default '',
+  -- The last sign-in: when, and by which way (email, google, line, ...).
+  seen_at text,
+  seen_by text not null default '',
   updated_at text not null
 );
 

@@ -14,7 +14,7 @@ import { StripeProblem, TOPUP_MAX, TOPUP_MIN, confirmTopUp, startTopUp, stripeHo
 
 export interface Deps extends Env {
   /** Checks a sign-in token of the shared SpareNets account system. Null when the token is not valid. */
-  verifyAccount?: (token: string) => Promise<{ id: string; email: string; name: string } | null>;
+  verifyAccount?: (token: string) => Promise<{ id: string; email: string; name: string; by?: string } | null>;
   /** Address and publishable key of the account system, handed to the browser so it can show the sign-in form. */
   accounts?: { url: string; key: string };
   /** Development only: sign in by e-mail alone and add test money. Never set in production. */
@@ -29,7 +29,17 @@ export interface Deps extends Env {
   stripe?: Stripe;
 }
 
-interface User { id: string; email: string; name: string; avatar?: string | null; face?: Record<string, string | boolean> | null }
+interface About { bio: string; country: string; city: string; role: string; use: string; level: string; joined: string; seen: string | null; by: string }
+interface User { id: string; email: string; name: string; avatar?: string | null; face?: Record<string, string | boolean> | null; about?: About }
+/** What a person may tell about themselves, and what each answer has to look like. All of it is optional. */
+const ABOUT: Record<string, (v: string) => boolean> = {
+  bio: (v) => v.length <= 160,
+  country: (v) => /^[A-Z]{2}$/.test(v),
+  city: (v) => v.length <= 60,
+  role: (v) => ['person', 'student', 'creator', 'company'].includes(v),
+  use: (v) => ['short', 'ad', 'teach', 'story', 'other'].includes(v),
+  level: (v) => ['new', 'some', 'pro'].includes(v),
+};
 /**
  * The face column holds one of two things: the address of an uploaded picture, or the choices of a drawn
  * face as JSON (short words and switches that the page turns into a picture).
@@ -56,15 +66,19 @@ function cookieOf(req: Request): string {
 async function userOf(db: Db, req: Request, now: Date): Promise<User | null> {
   const token = cookieOf(req);
   if (!token) return null;
-  const u = await db.get<User & { expires_at: string; shown: string | null }>(
-    'select u.id, u.email, u.name, p.name shown, p.avatar, s.expires_at from video_sessions s join video_users u on u.id = s.user_id left join video_profiles p on p.user_id = u.id where s.token = ?', token);
-  return u && u.expires_at > now.toISOString() ? { id: u.id, email: u.email, name: u.shown || u.name, ...shown(u.avatar) } : null;
+  const u = await db.get<Record<string, string | null>>(
+    `select u.id, u.email, u.name, u.created_at, s.expires_at, p.name shown, p.avatar, p.bio, p.country, p.city, p.role, p.use, p.level, p.seen_at, p.seen_by
+     from video_sessions s join video_users u on u.id = s.user_id left join video_profiles p on p.user_id = u.id where s.token = ?`, token);
+  if (!u || u.expires_at! <= now.toISOString()) return null;
+  const about: About = { bio: u.bio ?? '', country: u.country ?? '', city: u.city ?? '', role: u.role ?? '', use: u.use ?? '', level: u.level ?? '', joined: u.created_at!, seen: u.seen_at ?? null, by: u.seen_by ?? '' };
+  return { id: u.id!, email: u.email!, name: u.shown || u.name!, ...shown(u.avatar), about };
 }
 
-async function signIn(db: Db, who: User, now: Date, secure: boolean): Promise<Response> {
+async function signIn(db: Db, who: User, by: string, now: Date, secure: boolean): Promise<Response> {
   // An address is unique here. If another row holds it (a development sign-in, or an account that gave the address up), that row steps aside.
   await db.run("update video_users set email = id || ':' || email where email = ? and id <> ?", who.email, who.id);
   await db.run('insert into video_users (id, email, name, created_at) values (?, ?, ?, ?) on conflict(id) do update set email = excluded.email, name = excluded.name', who.id, who.email, who.name, now.toISOString());
+  await db.run('insert into video_profiles (user_id, seen_at, seen_by, updated_at) values (?, ?, ?, ?) on conflict(user_id) do update set seen_at = excluded.seen_at, seen_by = excluded.seen_by', who.id, now.toISOString(), by, now.toISOString());
   const token = crypto.randomUUID() + crypto.randomUUID();
   await db.run('insert into video_sessions (token, user_id, expires_at) values (?, ?, ?)', token, who.id, new Date(now.getTime() + SESSION_DAYS * 86400_000).toISOString());
   return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}` });
@@ -121,13 +135,13 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     if (deps.devLogin && typeof b.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(b.email)) {
       const email = b.email.toLowerCase();
       const old = await db.get<{ id: string }>('select id from video_users where email = ?', email);
-      return signIn(db, { id: old?.id ?? 'dev-' + crypto.randomUUID(), email, name: email.split('@')[0] }, now, req.url.startsWith('https:'));
+      return signIn(db, { id: old?.id ?? 'dev-' + crypto.randomUUID(), email, name: email.split('@')[0] }, 'dev', now, req.url.startsWith('https:'));
     }
     if (typeof b.token === 'string' && b.token.length <= 4096) {
       if (!deps.verifyAccount) throw new Problem('no_accounts', 501);
       const who = await deps.verifyAccount(b.token);
       if (!who) throw new Problem('bad_token', 401);
-      return signIn(db, who, now, req.url.startsWith('https:'));
+      return signIn(db, { id: who.id, email: who.email, name: who.name }, who.by ?? '', now, req.url.startsWith('https:'));
     }
     throw new Problem('bad_request');
   }
@@ -149,31 +163,37 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     if (origin && new URL(origin).host !== url.host) throw new Problem('bad_origin', 403);
   }
 
-  // The name and the face shown here. They are this service's own: the shared account is not touched.
+  // What a person shows and tells about themselves here. It is this service's own: the shared account is not touched.
   if (post && path === '/api/profile') {
     const b = await body();
-    const old = await db.get<{ name: string; avatar: string | null }>('select name, avatar from video_profiles where user_id = ?', user.id);
-    let name = old?.name ?? '';
-    let avatar = old?.avatar ?? null;
+    const old = await db.get<Record<string, string | null>>('select name, avatar, bio, country, city, role, use, level from video_profiles where user_id = ?', user.id);
+    const next: Record<string, string | null> = { name: '', avatar: null, bio: '', country: '', city: '', role: '', use: '', level: '', ...old };
     if (b.name !== undefined) {
       if (typeof b.name !== 'string' || b.name.trim().length > 40) throw new Problem('bad_name');
-      name = b.name.trim();
+      next.name = b.name.trim();
     }
-    if (b.avatar === null || b.face === null) avatar = null;
+    for (const [field, fits] of Object.entries(ABOUT)) {
+      if (b[field] === undefined) continue;
+      const v = typeof b[field] === 'string' ? (b[field] as string).trim() : null;
+      if (v === null || (v !== '' && !fits(v))) throw new Problem('bad_profile');
+      next[field] = v;
+    }
+    if (b.avatar === null || b.face === null) next.avatar = null;
     if (b.face !== undefined && b.face !== null) {
       const f = b.face as Record<string, unknown>;
       const keys = typeof f === 'object' && !Array.isArray(f) ? Object.keys(f) : [];
       if (!keys.length || keys.length > 20 || !keys.every((k) => /^[A-Za-z]{1,20}$/.test(k) && (typeof f[k] === 'boolean' || (typeof f[k] === 'string' && /^[\w#(),.% -]{1,60}$/.test(f[k] as string))))) throw new Problem('bad_picture');
-      avatar = JSON.stringify(f);
+      next.avatar = JSON.stringify(f);
     }
     if (b.avatar !== undefined && b.avatar !== null) {
       const a = b.avatar as { mime?: unknown; data?: unknown };
       if (typeof a.mime !== 'string' || !AVATARS.includes(a.mime) || typeof a.data !== 'string' || !a.data || a.data.length > AVATAR_MOST || !/^[A-Za-z0-9+/]+=*$/.test(a.data)) throw new Problem('bad_picture');
-      avatar = await deps.files.put({ mime: a.mime, encoding: 'base64', body: a.data });
+      next.avatar = await deps.files.put({ mime: a.mime, encoding: 'base64', body: a.data });
     }
-    await db.run('insert into video_profiles (user_id, name, avatar, updated_at) values (?, ?, ?, ?) on conflict(user_id) do update set name = excluded.name, avatar = excluded.avatar, updated_at = excluded.updated_at',
-      user.id, name, avatar, now.toISOString());
-    return json({ user: { ...user, name: name || (await db.get<{ name: string }>('select name from video_users where id = ?', user.id))?.name || '', ...shown(avatar) } });
+    await db.run(`insert into video_profiles (user_id, name, avatar, bio, country, city, role, use, level, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      on conflict(user_id) do update set name = excluded.name, avatar = excluded.avatar, bio = excluded.bio, country = excluded.country, city = excluded.city, role = excluded.role, use = excluded.use, level = excluded.level, updated_at = excluded.updated_at`,
+      user.id, next.name, next.avatar, next.bio, next.country, next.city, next.role, next.use, next.level, now.toISOString());
+    return json({ user: await userOf(db, req, now) });
   }
 
   if (post && path === '/api/dev/topup') {
