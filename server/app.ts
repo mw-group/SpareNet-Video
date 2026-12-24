@@ -29,7 +29,16 @@ export interface Deps extends Env {
   stripe?: Stripe;
 }
 
-interface User { id: string; email: string; name: string; avatar?: string | null }
+interface User { id: string; email: string; name: string; avatar?: string | null; face?: Record<string, string | boolean> | null }
+/**
+ * The face column holds one of two things: the address of an uploaded picture, or the choices of a drawn
+ * face as JSON (short words and switches that the page turns into a picture).
+ */
+function shown(stored: string | null | undefined): { avatar: string | null; face: Record<string, string | boolean> | null } {
+  if (!stored) return { avatar: null, face: null };
+  if (!stored.startsWith('{')) return { avatar: stored, face: null };
+  try { return { avatar: null, face: JSON.parse(stored) }; } catch { return { avatar: null, face: null }; }
+}
 /** Pictures a user may show as a face, and the most one may weigh (as base64 text). */
 const AVATARS = ['image/png', 'image/jpeg', 'image/webp'];
 const AVATAR_MOST = 700_000;
@@ -49,7 +58,7 @@ async function userOf(db: Db, req: Request, now: Date): Promise<User | null> {
   if (!token) return null;
   const u = await db.get<User & { expires_at: string; shown: string | null }>(
     'select u.id, u.email, u.name, p.name shown, p.avatar, s.expires_at from video_sessions s join video_users u on u.id = s.user_id left join video_profiles p on p.user_id = u.id where s.token = ?', token);
-  return u && u.expires_at > now.toISOString() ? { id: u.id, email: u.email, name: u.shown || u.name, avatar: u.avatar ?? null } : null;
+  return u && u.expires_at > now.toISOString() ? { id: u.id, email: u.email, name: u.shown || u.name, ...shown(u.avatar) } : null;
 }
 
 async function signIn(db: Db, who: User, now: Date, secure: boolean): Promise<Response> {
@@ -150,15 +159,21 @@ async function route(req: Request, deps: Deps): Promise<Response> {
       if (typeof b.name !== 'string' || b.name.trim().length > 40) throw new Problem('bad_name');
       name = b.name.trim();
     }
-    if (b.avatar === null) avatar = null;
-    else if (b.avatar !== undefined) {
+    if (b.avatar === null || b.face === null) avatar = null;
+    if (b.face !== undefined && b.face !== null) {
+      const f = b.face as Record<string, unknown>;
+      const keys = typeof f === 'object' && !Array.isArray(f) ? Object.keys(f) : [];
+      if (!keys.length || keys.length > 20 || !keys.every((k) => /^[A-Za-z]{1,20}$/.test(k) && (typeof f[k] === 'boolean' || (typeof f[k] === 'string' && /^[\w#(),.% -]{1,60}$/.test(f[k] as string))))) throw new Problem('bad_picture');
+      avatar = JSON.stringify(f);
+    }
+    if (b.avatar !== undefined && b.avatar !== null) {
       const a = b.avatar as { mime?: unknown; data?: unknown };
       if (typeof a.mime !== 'string' || !AVATARS.includes(a.mime) || typeof a.data !== 'string' || !a.data || a.data.length > AVATAR_MOST || !/^[A-Za-z0-9+/]+=*$/.test(a.data)) throw new Problem('bad_picture');
       avatar = await deps.files.put({ mime: a.mime, encoding: 'base64', body: a.data });
     }
     await db.run('insert into video_profiles (user_id, name, avatar, updated_at) values (?, ?, ?, ?) on conflict(user_id) do update set name = excluded.name, avatar = excluded.avatar, updated_at = excluded.updated_at',
       user.id, name, avatar, now.toISOString());
-    return json({ user: { ...user, name: name || (await db.get<{ name: string }>('select name from video_users where id = ?', user.id))?.name || '', avatar } });
+    return json({ user: { ...user, name: name || (await db.get<{ name: string }>('select name from video_users where id = ?', user.id))?.name || '', ...shown(avatar) } });
   }
 
   if (post && path === '/api/dev/topup') {

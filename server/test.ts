@@ -464,7 +464,7 @@ test('a shared account signs in with its token; a wrong token does not', async (
   assert.equal((await s.call('POST', '/api/session', { token: 'bad' })).status, 401);
   assert.equal((await s.call('GET', '/api/me')).data.user, null);
   assert.equal((await s.call('POST', '/api/session', { token: 'good' })).status, 200);
-  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { ...who, avatar: null });
+  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { ...who, avatar: null, face: null });
   // Signing in again keeps the same user and takes a changed name over.
   who.name = 'Aki K';
   await s.call('POST', '/api/session', { token: 'good' });
@@ -1296,6 +1296,7 @@ test('a user chooses the name and the face shown here, and signing in again does
   const s = setup();
   await s.signIn('mika@dev.local');
   assert.deepEqual([(await s.call('GET', '/api/me')).data.user.name, (await s.call('GET', '/api/me')).data.user.avatar], ['mika', null]);
+  assert.equal((await s.call('GET', '/api/me')).data.user.face, null);
   assert.equal((await s.call('POST', '/api/profile', { name: 'x'.repeat(41) })).data.error, 'bad_name');
   assert.equal((await s.call('POST', '/api/profile', { avatar: { mime: 'image/svg+xml', data: 'AAAA' } })).data.error, 'bad_picture');
   assert.equal((await s.call('POST', '/api/profile', { avatar: { mime: 'image/png', data: '<script>' } })).data.error, 'bad_picture');
@@ -1303,10 +1304,16 @@ test('a user chooses the name and the face shown here, and signing in again does
   assert.equal(saved.name, 'Mika K');
   assert.match(saved.avatar, /^\/api\/files\/[0-9a-f-]{36}$/);
   await s.signIn('mika@dev.local');
-  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { id: saved.id, email: 'mika@dev.local', name: 'Mika K', avatar: saved.avatar });
+  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { id: saved.id, email: 'mika@dev.local', name: 'Mika K', avatar: saved.avatar, face: null });
   // Only the name changes; then the face goes; an empty name falls back to the account's own.
   assert.equal((await s.call('POST', '/api/profile', { name: 'M' })).data.user.avatar, saved.avatar);
-  assert.deepEqual((await s.call('POST', '/api/profile', { name: '', avatar: null })).data.user, { id: saved.id, email: 'mika@dev.local', name: 'mika', avatar: null });
+  assert.deepEqual((await s.call('POST', '/api/profile', { name: '', avatar: null })).data.user, { id: saved.id, email: 'mika@dev.local', name: 'mika', avatar: null, face: null });
+  // A drawn face is kept as its choices; it takes the place of a picture, and odd fields are refused.
+  const face = { sex: 'woman', hairStyle: 'womanLong', bgColor: 'linear-gradient(45deg, #1729ff 0%, #ff56f7 100%)', isGradient: true };
+  assert.deepEqual((await s.call('POST', '/api/profile', { face })).data.user.face, face);
+  assert.deepEqual([(await s.call('GET', '/api/me')).data.user.face, (await s.call('GET', '/api/me')).data.user.avatar], [face, null]);
+  for (const bad of [{}, { sex: '<b>' }, { 'a-b': 'x' }, { n: 3 }, { deep: { a: 'b' } }, [1]]) assert.equal((await s.call('POST', '/api/profile', { face: bad })).data.error, 'bad_picture');
+  assert.equal((await s.call('POST', '/api/profile', { face: null })).data.user.face, null);
   const out = setup();
   assert.equal((await out.call('POST', '/api/profile', { name: 'x' })).status, 401);
 });
