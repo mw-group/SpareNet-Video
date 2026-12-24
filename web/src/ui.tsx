@@ -50,8 +50,8 @@ export function Modal({ title, close, closeLabel, children, wide, sticky }: { ti
     return () => window.removeEventListener('keydown', on);
   }, [close, sticky]);
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !sticky) close(); }}>
-      <div role="dialog" aria-modal="true" aria-label={title} className={cx('flex max-h-[85vh] w-full flex-col rounded-2xl border border-line bg-card', wide ? 'max-w-4xl' : 'max-w-2xl')}>
+    <div className="sheet-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(e) => { if (e.target === e.currentTarget && !sticky) close(); }}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={cx('box-in flex max-h-[85vh] w-full flex-col rounded-2xl border border-line bg-card', wide ? 'max-w-4xl' : 'max-w-2xl')}>
         <div className="flex items-center justify-between border-b border-line px-5 py-3">
           <h2 className="text-base font-semibold">{title}</h2>
           <button type="button" aria-label={closeLabel} title={closeLabel} onClick={close} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink"><X size={18} /></button>

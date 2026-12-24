@@ -77,3 +77,11 @@
 
 html, body, #root { height: 100%; }
 body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
+
+/* A box that opens over the page: the dark sheet fades in and the box grows the last few percent into place.
+   Closing has no motion. People who asked their system for less motion get none. */
+@keyframes sheet-in { from { opacity: 0; } }
+@keyframes box-in { from { opacity: 0; transform: translateY(8px) scale(0.96); } }
+.sheet-in { animation: sheet-in 0.18s ease-out; }
+.box-in { animation: box-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .sheet-in, .box-in { animation: none; } }
