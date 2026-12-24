@@ -3,7 +3,7 @@
 // Models are the stand-in ones here: nothing in development costs money.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,12 @@ import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
 import { openaiImage } from './openai.ts';
 import { spendGuard, type Spend } from './spend.ts';
+
+/** A key kept in a file on this machine: checked to be there at start, read only at the moment of a call, never logged. */
+function keyIn(file: string): () => string {
+  if (!existsSync(file)) throw new Error(`the key file is missing: ${file}`);
+  return () => readFileSync(file, 'utf8').trim();
+}
 
 /**
  * Which models development uses. Without a settings file everything is the stand-in and nothing costs money.
@@ -62,7 +68,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   ];
   let planner: Planner = async (input) => ({ reply: 'Stand-in planner: this would make the script again.', actions: [{ key: 'script', note: input.text }] });
   if (limit > 0 && e.VIDEO_TEXT === 'claude') {
-    const claude = { keyFile: e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key'), spend, model: e.VIDEO_TEXT_MODEL };
+    const claude = { key: keyIn(e.VIDEO_ANTHROPIC_KEY_FILE ?? resolve(homedir(), 'keys', 'game-anthropic.key')), spend, model: e.VIDEO_TEXT_MODEL };
     offer('text', claudeText(claude));
     planner = claudePlanner(claude);
     relook = claudeRelook(claude);
@@ -70,7 +76,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
     retake = claudeRetake(claude);
   }
   if (limit > 0 && e.VIDEO_IMAGE === 'openai') {
-    offer('image', openaiImage({ keyFile: e.VIDEO_OPENAI_KEY_FILE ?? resolve(homedir(), 'keys', 'game-openai.key'), spend, load: files.get, model: e.VIDEO_IMAGE_MODEL }));
+    offer('image', openaiImage({ key: keyIn(e.VIDEO_OPENAI_KEY_FILE ?? resolve(homedir(), 'keys', 'game-openai.key')), spend, load: files.get, model: e.VIDEO_IMAGE_MODEL }));
   }
   // A ComfyUI server reached over the internet stands behind an access gate. Its token is in a file of its own,
   // read here and sent as two headers; the values are never logged.

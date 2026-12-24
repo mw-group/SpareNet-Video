@@ -45,13 +45,13 @@ async function userOf(db: Db, req: Request, now: Date): Promise<User | null> {
   return u && u.expires_at > now.toISOString() ? { id: u.id, email: u.email, name: u.name } : null;
 }
 
-async function signIn(db: Db, who: User, now: Date): Promise<Response> {
+async function signIn(db: Db, who: User, now: Date, secure: boolean): Promise<Response> {
   // An address is unique here. If another row holds it (a development sign-in, or an account that gave the address up), that row steps aside.
   await db.run("update video_users set email = id || ':' || email where email = ? and id <> ?", who.email, who.id);
   await db.run('insert into video_users (id, email, name, created_at) values (?, ?, ?, ?) on conflict(id) do update set email = excluded.email, name = excluded.name', who.id, who.email, who.name, now.toISOString());
   const token = crypto.randomUUID() + crypto.randomUUID();
   await db.run('insert into video_sessions (token, user_id, expires_at) values (?, ?, ?)', token, who.id, new Date(now.getTime() + SESSION_DAYS * 86400_000).toISOString());
-  return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}` });
+  return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure ? '; Secure' : ''}` });
 }
 
 export async function handle(req: Request, deps: Deps): Promise<Response> {
@@ -102,13 +102,13 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     if (deps.devLogin && typeof b.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(b.email)) {
       const email = b.email.toLowerCase();
       const old = await db.get<{ id: string }>('select id from video_users where email = ?', email);
-      return signIn(db, { id: old?.id ?? 'dev-' + crypto.randomUUID(), email, name: email.split('@')[0] }, now);
+      return signIn(db, { id: old?.id ?? 'dev-' + crypto.randomUUID(), email, name: email.split('@')[0] }, now, req.url.startsWith('https:'));
     }
     if (typeof b.token === 'string' && b.token.length <= 4096) {
       if (!deps.verifyAccount) throw new Problem('no_accounts', 501);
       const who = await deps.verifyAccount(b.token);
       if (!who) throw new Problem('bad_token', 401);
-      return signIn(db, who, now);
+      return signIn(db, who, now, req.url.startsWith('https:'));
     }
     throw new Problem('bad_request');
   }

@@ -2,13 +2,13 @@
 // edit endpoint, which takes them as "this is what it looks like"; without, to the generation endpoint.
 // The key is read from a file on the machine that runs the service and is handed to the provider only.
 
-import { existsSync, readFileSync } from 'node:fs';
 import type { Adapter, Ask, Made } from './adapters.ts';
 import { Declined, background } from './background.ts';
 import type { Spend } from './spend.ts';
 
 export interface OpenAiOptions {
-  keyFile: string;
+  /** Hands over the secret at the moment of a call: read from a file in development, from the platform's secrets when hosted. */
+  key: () => string;
   spend: Spend;
   load: (file: string) => Promise<{ mime: string; bytes: Uint8Array } | null>;
   model?: string;
@@ -36,10 +36,9 @@ export function pictureSize(aspect: string | undefined): string {
 export function openaiImage(options: OpenAiOptions): Adapter {
   const model = options.model ?? 'gpt-image-2.6-flare';
   const go = options.fetcher ?? fetch;
-  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
 
   const work = async (ask: Ask): Promise<Made> => {
-    const key = readFileSync(options.keyFile, 'utf8').trim();
+    const key = options.key();
     const size = pictureSize(ask.aspect);
     const quality = options.quality ?? 'medium';
     const pictures: { mime: string; bytes: Uint8Array }[] = [];

@@ -2,14 +2,14 @@
 // The key is read from a file on the machine that runs the service and is handed to the provider only:
 // it is never logged, never stored in the database and never sent to a browser.
 
-import { existsSync, readFileSync } from 'node:fs';
 import type { Adapter, Ask, Made } from './adapters.ts';
 import type { Plan, PlanInput, Planner, Relook, Retake, See, Take } from './engine.ts';
 import { Declined, background } from './background.ts';
 import type { Spend } from './spend.ts';
 import { ANGLES, CUTS, HANDBOOK, MOVES, PURPOSES, SIZES } from './craft.ts';
 
-export interface ClaudeOptions { keyFile: string; spend: Spend; model?: string; credits?: number }
+/** `key` hands over the secret at the moment of a call: read from a file in development, from the platform's secrets when hosted. */
+export interface ClaudeOptions { key: () => string; spend: Spend; model?: string; credits?: number }
 
 // US dollars per million tokens. Keep in step with the provider's price page.
 const PRICES: Record<string, { input: number; output: number }> = {
@@ -62,14 +62,13 @@ export function claudeText(options: ClaudeOptions): Adapter {
   const model = options.model ?? 'claude-opus-5-6';
   const price = PRICES[model];
   if (!price) throw new Error(`no price is listed for the text model ${model}`);
-  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
   let client: any = null;
 
   const work = async (ask: Ask): Promise<Made> => {
     if (ask.task !== 'script') throw new Error('the text model has no instructions for the task ' + ask.task);
     if (!client) {
       const { default: Anthropic } = await import('@anthropic-ai/sdk');
-      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+      client = new Anthropic({ apiKey: options.key() });
     }
     const input = ask.input as { idea: string; seconds: number; style: string; note?: string };
     const input0 = input as typeof input & { previous?: unknown };
@@ -137,12 +136,11 @@ export function claudePlanner(options: ClaudeOptions): Planner {
   const model = options.model ?? 'claude-opus-5-6';
   const price = PRICES[model];
   if (!price) throw new Error(`no price is listed for the text model ${model}`);
-  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
   let client: any = null;
   return async (input: PlanInput): Promise<Plan> => {
     if (!client) {
       const { default: Anthropic } = await import('@anthropic-ai/sdk');
-      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+      client = new Anthropic({ apiKey: options.key() });
     }
     const user = `The film: ${JSON.stringify(input.project)}\n\nScript:\n${JSON.stringify(input.script)}\n\nNodes:\n${input.nodes.map((n) => `${n.key} | ${n.title} | ${n.made ? 'made' : 'not made yet'} | ${n.status}`).join('\n')}\n\nMessage from the person:\n${input.text}`;
     const maxTokens = 4000;
@@ -183,12 +181,11 @@ export function claudeRelook(options: ClaudeOptions): Relook {
   const model = options.model ?? 'claude-opus-5-6';
   const price = PRICES[model];
   if (!price) throw new Error(`no price is listed for the text model ${model}`);
-  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
   let client: any = null;
   return async (input) => {
     if (!client) {
       const { default: Anthropic } = await import('@anthropic-ai/sdk');
-      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+      client = new Anthropic({ apiKey: options.key() });
     }
     const user = `The ${input.what}: ${input.name}\n\nDescription as it is:\n${input.look}\n\nChange made to the picture:\n${input.change}`;
     const maxTokens = 2000;
@@ -228,12 +225,11 @@ export function claudeSee(options: ClaudeOptions): See {
   const model = options.model ?? 'claude-opus-5-6';
   const price = PRICES[model];
   if (!price) throw new Error(`no price is listed for the text model ${model}`);
-  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
   let client: any = null;
   return async (input) => {
     if (!client) {
       const { default: Anthropic } = await import('@anthropic-ai/sdk');
-      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+      client = new Anthropic({ apiKey: options.key() });
     }
     const user = `The ${input.what}: ${input.name}\n\nDescription as it was:\n${input.look}`;
     const maxTokens = 2000;
@@ -283,12 +279,11 @@ export function claudeRetake(options: ClaudeOptions): Retake {
   const model = options.model ?? 'claude-opus-5-6';
   const price = PRICES[model];
   if (!price) throw new Error(`no price is listed for the text model ${model}`);
-  if (!existsSync(options.keyFile)) throw new Error(`the key file is missing: ${options.keyFile}`);
   let client: any = null;
   return async (input) => {
     if (!client) {
       const { default: Anthropic } = await import('@anthropic-ai/sdk');
-      client = new Anthropic({ apiKey: readFileSync(options.keyFile, 'utf8').trim() });
+      client = new Anthropic({ apiKey: options.key() });
     }
     const user = `The film: ${JSON.stringify(input.project)}\n\nScript:\n${JSON.stringify(input.script)}\n\nThe shot to film another way: ${input.shot}`;
     const maxTokens = 3000;
