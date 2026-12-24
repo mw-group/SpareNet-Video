@@ -8,6 +8,7 @@ import { errorText } from '../main';
 import { Link, match, useLocationKey, usePath } from '../router';
 import { Button, Pill, cx, inputClass, type Tone } from '../ui';
 import { Dashboard } from './dashboard';
+import { Table } from './table';
 import { Picture, ScriptText, TONE } from './project';
 
 const TABS = ['overview', 'users', 'work', 'works', 'settings', 'spend', 'admins', 'log'] as const;
@@ -24,18 +25,6 @@ function useLoad<R>(path: string): { data: R | null; error: string; again: () =>
   const again = useCallback(() => { void api<R>('/admin/' + path).then((d) => { setData(d); setError(''); }, (e) => setError(errorText(e, t, has))); }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setData(null); again(); }, [again]);
   return { data, error, again };
-}
-
-function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
-  if (!rows.length) return <p className="py-6 text-sm text-mute">{empty}</p>;
-  return (
-    <div className="overflow-x-auto rounded-xl border border-line">
-      <table className="w-full text-left text-sm">
-        <thead className="bg-soft text-xs text-dim"><tr>{head.map((h, i) => <th key={i} className="px-3 py-2 font-medium whitespace-nowrap">{h}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i} className="border-t border-line align-top">{r.map((c, j) => <td key={j} className="px-3 py-2">{c}</td>)}</tr>)}</tbody>
-      </table>
-    </div>
-  );
 }
 
 function Tile({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
