@@ -284,7 +284,6 @@ const TEXTS = {
   'tech.shotsWhere': { ja: 'ひとつのカットの撮り方です。キャンバスでカットを開き「演出テクニックを使う」から選べます。', zh: '用在某一个镜头上。在画布里打开镜头，点“套用导演手法”来选。', en: 'For a single shot. Open a shot on the canvas and choose "Use a technique".' },
   'tech.joins': { ja: 'カットのつなぎ方', zh: '转场手法', en: 'Ways of joining shots' },
   'tech.joinsWhere': { ja: '前のカットからどう移るかです。キャンバスでカットを開き、「つなぎ方」から選べます。脚本を作るときは AI が合うものを選びます。ほとんどのカットは「そのまま切り替え」で十分です。', zh: '决定从上一个镜头怎么接过来。在画布上打开镜头，从“接法”里选。写脚本时 AI 也会自己挑合适的。大多数镜头直接切换就够了。', en: 'How a shot follows the one before. Open a shot on the canvas and choose under "Join". The script picks fitting ones by itself. Most shots need only a straight cut.' },
-  'tech.all': { ja: 'すべてのテクニックを見る', zh: '查看全部手法', en: 'See all techniques' },
   'tech.when': { ja: '使いどき：', zh: '什么时候用：', en: 'When: ' },
   'tech.apply': { ja: '演出テクニックを使う', zh: '套用导演手法', en: 'Use a technique' },
   'tech.pick': { ja: 'このカットに使うテクニック', zh: '给这个镜头选一种手法', en: 'A technique for this shot' },

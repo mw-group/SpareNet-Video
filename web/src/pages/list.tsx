@@ -155,17 +155,16 @@ export function ListPage({ config }: { config: Config }) {
             <div className="mt-5 flex flex-wrap items-baseline gap-3">
               <div className="text-xs font-medium text-dim">{t('tech.tell')}</div>
               <div className="text-xs text-mute">{t('tech.tellHint')}</div>
-              <div className="flex-1" />
-              <Link to="/techniques" className="text-xs text-dim hover:text-ink">{t('tech.all')}</Link>
             </div>
-            <div className="mt-2 flex gap-3 overflow-x-auto p-0.5 pb-2">
+            {/* All of them in view, chosen in place like the styles: nothing here leads away from the page. */}
+            <div className="mt-2 grid max-h-[340px] grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-6">
               {FILM_TECHNIQUES.map((k) => {
                 const on = tell.includes(k.id);
                 return (
                   <button key={k.id} type="button" aria-pressed={on} title={k.does[lang]} onClick={() => setTell((old) => (on ? old.filter((x) => x !== k.id) : [...old, k.id].slice(-2)))}
-                    className={cx('group relative w-44 shrink-0 overflow-hidden rounded-xl border text-left transition', on ? 'border-pri ring-2 ring-pri' : 'border-line hover:border-dim')}>
-                    <img src={`/techniques/${k.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover" />
-                    <span className="block truncate px-2 py-1.5 text-xs font-medium">{k.name[lang]}</span>
+                    className={cx('group relative overflow-hidden rounded-xl border text-left transition', on ? 'border-pri ring-2 ring-pri' : 'border-line hover:border-dim')}>
+                    <img src={`/techniques/${k.id}.jpg`} alt="" loading="lazy" className="aspect-video w-full bg-soft object-cover transition group-hover:scale-105" />
+                    <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-5 pb-1.5 text-xs font-medium text-white">{k.name[lang]}</span>
                     {on && <span className="absolute top-1.5 right-1.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-pri text-pri-ink"><Check size={13} aria-hidden /></span>}
                   </button>
                 );
