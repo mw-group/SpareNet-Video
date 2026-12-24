@@ -51,7 +51,7 @@ const TEXT = {
   credits3d: w('いつ、どのプロジェクトの何に使ったかを一覧できます。', '什么时候、哪个项目、用在了什么上，都有明细。', 'When, in which project and for what: it is all in the list.'),
   endTitle: w('最初の 1 本を作ってみませんか', '来做你的第一部吧', 'Make your first film'),
   endLead: w('アイデアをひとこと書くだけで始められます。', '写下一句想法就能开始。', 'One sentence is enough to begin.'),
-  foot: w('SpareNets のアカウントで利用できます。', '使用 SpareNets 账号登录。', 'Sign in with your SpareNets account.'),
+  foot: w('メールアドレス、Google、LINE で登録できます。', '可以用邮箱、Google 或 LINE 注册。', 'Sign up with e-mail, Google or LINE.'),
   terms: w('利用規約', '使用条款', 'Terms'),
   privacy: w('プライバシー', '隐私政策', 'Privacy'),
 };

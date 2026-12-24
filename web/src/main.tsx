@@ -28,6 +28,10 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
   const [devEmail, setDevEmail] = useState('me@dev.local');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // One box serves both: signing in and making a new account.
+  const [fresh, setFresh] = useState(false);
+  const [name, setName] = useState('');
+  const [note, setNote] = useState('');
 
   const run = async (work: () => Promise<string | void>) => {
     if (busy) return;
@@ -50,17 +54,39 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
     await api('/session', { token: access_token });
   });
 
+  // A new account is made in the account system itself. When it wants the address confirmed first, no token
+  // comes back, and the person is told to open the mail.
+  const withNew = () => run(async () => {
+    if (!accounts) return;
+    if (!email.trim() || !password) return t('app.enterBoth');
+    if (password.length < 8) return t('app.shortPassword');
+    const res = await fetch(`${accounts.url}/auth/v1/signup`, {
+      method: 'POST', headers: { apikey: accounts.key, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: email.trim(), password, data: { display_name: name.trim() || email.trim().split('@')[0] } }),
+    }).catch(() => null);
+    if (!res) return t('app.noAccountService');
+    if (!res.ok) return t('app.signUpFailed');
+    const { access_token } = (await res.json()) as { access_token?: string };
+    if (access_token) { await api('/session', { token: access_token }); return; }
+    setNote(t('app.checkMail'));
+    setFresh(false);
+    setPassword('');
+    return ' ';
+  });
+
   return (
     <div className="mx-auto w-full max-w-sm py-2">
       {accounts ? (
-        <form onSubmit={(e) => { e.preventDefault(); void withPassword(); }} className="space-y-3">
-          <p className="text-sm text-dim">{t('app.signInHint')}</p>
+        <form onSubmit={(e) => { e.preventDefault(); setNote(''); void (fresh ? withNew() : withPassword()); }} className="space-y-3">
+          {note && <p className="rounded-xl bg-pri-s px-3 py-2 text-sm text-ink">{note}</p>}
+          {fresh && <input className={inputClass} autoComplete="nickname" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder={t('app.name2')} aria-label={t('app.name2')} />}
           <input className={inputClass} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('app.email')} aria-label={t('app.email')} />
-          <input className={inputClass} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('app.password')} aria-label={t('app.password')} />
-          <Button kind="primary" type="submit" className="w-full" disabled={busy}>{t('app.signIn')}</Button>
+          <input className={inputClass} type="password" autoComplete={fresh ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('app.password')} aria-label={t('app.password')} />
+          <Button kind="primary" type="submit" className="w-full" disabled={busy}>{t(fresh ? 'app.signUp' : 'app.signIn')}</Button>
+          <button type="button" onClick={() => { setFresh(!fresh); setError(''); setNote(''); }} className="block w-full text-center text-sm text-pri hover:underline">{t(fresh ? 'app.toSignIn' : 'app.toSignUp')}</button>
         </form>
       ) : !config.devLogin && <p className="text-sm text-dim">{t('err.no_accounts')}</p>}
-      {error && <p className="mt-3 text-sm text-err">{error}</p>}
+      {error.trim() && <p className="mt-3 text-sm text-err">{error}</p>}
       {config.devLogin && (
         <form onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('/session', { email: devEmail }); }); }} className={'space-y-3 ' + (accounts ? 'mt-6 border-t border-line pt-5' : '')}>
           <p className="text-sm text-dim">{t('app.devOnly')}</p>
