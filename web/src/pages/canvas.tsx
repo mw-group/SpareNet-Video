@@ -6,7 +6,7 @@
 // with it. Besides the nodes the script calls for there are nodes of the user's own; a line drawn from a
 // picture to one of those makes the picture something it goes by.
 
-import { Background, Controls, Handle, MiniMap, Position, ReactFlow, type Connection, type Edge, type Node as FlowNode, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
+import { Background, Controls, Handle, MarkerType, MiniMap, Position, ReactFlow, type Connection, type Edge, type Node as FlowNode, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Check, Clapperboard, Copy, Film, Grip, History, Image, ImagePlus, ImageUp, Link2, Loader2, MapPin, MessageSquarePlus, Pencil, RefreshCw, Send, StickyNote, Trash2, Unlink, UserPlus, Video, Wand2 } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -307,6 +307,8 @@ export function Canvas({ projectId, nodes, picked, pick, act, own, history, relo
       // A clip stands right under its opening frame, so that line runs straight down.
       const down = from.kind === 'board' && n.kind === 'shot';
       return [{ id: from.id + '>' + n.id, source: from.id, target: n.id, sourceHandle: down ? 'b' : 'r', targetHandle: down ? 't' : 'l', animated: busy,
+        // The arrow head points at the card that is made from the other one, in the line's own colour.
+        markerEnd: { type: MarkerType.ArrowClosed, color, width: mine ? 16 : 18, height: mine ? 16 : 18 },
         style: { stroke: color, strokeWidth: mine ? 2.5 : 1.5, opacity: mine ? 1 : picked ? 0.1 : down || n.step === 'free' ? 0.7 : 0.28 }, zIndex: mine ? 2 : 0, focusable: false, selectable: false, interactionWidth: n.step === 'free' ? 24 : 0 }];
     }));
   }, [nodes, picked]);
