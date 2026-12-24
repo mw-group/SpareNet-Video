@@ -50,6 +50,7 @@ export interface ProjectView {
   nodes: Node[]; stage: Stage; messages: Message[]; balance: Balance; advice: Finding[];
   /** Out-of-date nodes that could be made again in one go, what that costs, and how many of a running go are left. */
   refresh: { count: number; cost: number; running: number };
+  auto: { on: boolean; cost: number; left: number };
 }
 
 /** Kinds of node that hold a picture and so can take one of the user's own. */

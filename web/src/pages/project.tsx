@@ -1,7 +1,7 @@
 // One project: on the left everything that has been made, step by step; on the right what happened and
 // what the project is waiting for now. The page asks again every second while something is being made.
 
-import { Check, Coins, History, ImageUp, Images, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Workflow, X } from 'lucide-react';
+import { Check, Coins, Copy, History, ImageUp, Images, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Workflow, X, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, PICTURE_KINDS, api, type Finding, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
@@ -9,6 +9,7 @@ import { errorText } from '../main';
 import { Link } from '../router';
 import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
 import { Canvas } from './canvas';
+import { CopyModal } from './copy';
 import { AfterFilm, FilmAdvice, GuideSwitch, ShotCoach, StepGuide } from './coach';
 import { LibraryGrid } from './more';
 import { EntryEditor, ScriptEditor, hasEntry } from './script-editor';
@@ -28,6 +29,8 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
   const choose = (m: 'canvas' | 'list') => { setMode(m); localStorage.setItem('video.view', m); };
   const balance = useRef('');
 
+  const [asking, setAsking] = useState(false);
+  const [copying, setCopying] = useState(false);
   const load = useCallback(async () => {
     try {
       const v = await api<ProjectView>('/projects/' + id);
@@ -40,7 +43,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
   }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { void load(); }, [load]);
-  const working = !!view?.nodes.some((n) => n.status === 'queued' || n.status === 'running') || !!view?.refresh.running;
+  const working = !!view?.nodes.some((n) => n.status === 'queued' || n.status === 'running') || !!view?.refresh.running || !!view?.auto.on;
   useEffect(() => {
     if (!working) return;
     const timer = setInterval(() => void load(), 1000);
@@ -58,6 +61,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
   const stepName = (s: string | null) => (s && has('step.' + s) ? t(('step.' + s) as Key) : '');
   const { stage } = view;
   const pickedNode = view.nodes.find((n) => n.id === picked) ?? null;
+  const busyNow = view.nodes.filter((n) => n.status === 'queued' || n.status === 'running').length;
 
   return (
     <div className="flex h-full">
@@ -72,6 +76,15 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
             <Coins size={14} aria-hidden /><span className="font-semibold text-ink tabular-nums">{view.balance.free.toLocaleString()}</span>
             {view.balance.held > 0 && <span className="text-mute">{t('app.held', { n: view.balance.held })}</span>}
           </Link>
+          {view.auto.on ? (
+            <span className="flex h-8 items-center gap-2 rounded-full bg-pri-s pr-1 pl-3 text-xs text-ink">
+              <Loader2 size={14} className="animate-spin text-pri" />{t('auto.running', { n: view.auto.left })}
+              <button type="button" onClick={() => void act(`/projects/${id}/auto`, { stop: true })} className="h-6 rounded-full bg-card px-2.5 text-xs text-dim hover:text-ink">{t('auto.stop')}</button>
+            </span>
+          ) : view.auto.left > 0 && (
+            <Button size="sm" kind="primary" onClick={() => setAsking(true)}><Zap size={14} />{t('auto.run')}</Button>
+          )}
+          <button type="button" title={t('copy.title')} aria-label={t('copy.title')} onClick={() => setCopying(true)} className="flex h-8 w-8 items-center justify-center rounded-full bg-soft text-dim hover:text-ink"><Copy size={14} /></button>
           <GuideSwitch />
           <div className="flex rounded-full bg-soft p-0.5">
             {(['canvas', 'list'] as const).map((m) => (
@@ -109,7 +122,8 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
 
       <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
         <Log messages={view.messages} stepName={stepName} settle={(m, what) => act(`/projects/${id}/plans/${m}/${what}`)} retry={chat ? (text) => act(`/projects/${id}/chat`, { text }) : undefined} />
-        {(view.refresh.count > 0 || view.refresh.running > 0) && (
+        {view.auto.on && !busyNow && <p className="border-t border-line bg-pri-s px-3 py-2 text-xs text-dim">{t('auto.next')}</p>}
+        {(view.refresh.count > 0 || view.refresh.running > 0) && !view.auto.on && (
           <div className="border-t border-line bg-warn/5 p-3 text-sm">
             {view.refresh.running > 0 ? (
               <>
@@ -143,6 +157,22 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
       </aside>
 
       {editing && view.nodes[0]?.kind === 'script' && view.nodes[0].version && <ScriptEditor node={view.nodes[0]} close={() => setEditing(false)} done={load} />}
+      {copying && <CopyModal id={id} title={view.project.title} close={() => setCopying(false)} />}
+      {asking && (
+        <Modal title={t('auto.title')} close={() => setAsking(false)} closeLabel={t('node.close')}>
+          <p className="text-sm leading-relaxed text-dim">{t('auto.what')}</p>
+          <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-xl bg-soft px-4 py-3"><dt className="text-xs text-mute">{t('auto.cost')}</dt><dd className="mt-0.5 text-lg font-semibold tabular-nums">{view.auto.cost.toLocaleString()}</dd></div>
+            <div className="rounded-xl bg-soft px-4 py-3"><dt className="text-xs text-mute">{t('auto.have')}</dt><dd className={cx('mt-0.5 text-lg font-semibold tabular-nums', view.balance.free < view.auto.cost && 'text-err')}>{view.balance.free.toLocaleString()}</dd></div>
+          </dl>
+          {view.balance.free < view.auto.cost && <p className="mt-2 text-xs text-err">{t('auto.short')}</p>}
+          <p className="mt-3 text-xs leading-snug text-mute">{t('auto.note')}</p>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button kind="ghost" onClick={() => setAsking(false)}>{t('copy.cancel')}</Button>
+            <Button kind="primary" disabled={view.balance.free < view.auto.cost} onClick={() => { setAsking(false); void act(`/projects/${id}/auto`); }}><Zap size={14} />{t('auto.go')}</Button>
+          </div>
+        </Modal>
+      )}
       {own && <OwnModal node={view.nodes.find((n) => n.id === own.id) ?? own} close={() => setOwn(null)} done={async () => { setOwn(null); await load(); }} />}
       {history && <HistoryModal node={history} close={() => setHistory(null)} use={async (v) => { await act(`/nodes/${history.id}/use`, { version: v }); setHistory(null); }} />}
     </div>
@@ -155,9 +185,11 @@ function Log({ messages, stepName, settle, retry }: { messages: Message[]; stepN
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [messages.length]);
   return (
     <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
-      {messages.map((m) => {
+      {messages.map((m0) => {
+        let m = m0;
         if (m.code === 'plan') return <PlanCard key={m.id} message={m} settle={settle} />;
         // A change to the script made on the canvas names what was added or taken away.
+        if (m.code === 'copied' && m.detail.setting) m = { ...m, code: 'copied_setting' };
         const key = m.code === 'script_edited' ? `msg.script_edited.${m.detail.add ? 'add' : 'remove'}.${m.detail.add ?? m.detail.remove}` : 'msg.' + m.code;
         // The name of the thing a line is about, and the reason a run stopped, in the reader's language.
         const kind = 'kind.' + m.detail.kind;
@@ -165,7 +197,7 @@ function Log({ messages, stepName, settle, retry }: { messages: Message[]; stepN
         const vars = { ...m.detail, step: stepName(m.detail.step ?? null), name: has(kind) ? t(kind, { title: m.detail.title ?? '' }) : '', why: has(why) ? t(why) : '' };
         const failedChat = m.code === 'chat_failed' && has('chat.failed.' + m.detail.reason) ? t(('chat.failed.' + m.detail.reason) as Key, vars) : null;
         const text = failedChat ?? (has(key) ? t(key, vars) : m.code);
-        const failed = m.code === 'node_failed' || m.code === 'chat_failed' || m.code === 'look_failed' || m.code === 'refresh_stopped';
+        const failed = m.code === 'node_failed' || m.code === 'chat_failed' || m.code === 'look_failed' || m.code === 'refresh_stopped' || m.code === 'pilot_stopped';
         // Only the newest failed sentence offers to be sent again.
         const again = m.code === 'chat_failed' && retry && typeof m.detail.text === 'string' && m.id === messages.at(-1)?.id;
         return (

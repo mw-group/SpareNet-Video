@@ -1,6 +1,6 @@
 // The start page: the box that starts a new film, and the user's projects as a wall of cover cards.
 
-import { ArrowRight, Check, Clapperboard, Play, Search, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, Clapperboard, Play, Search, Sparkles, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, type Config, type ProjectLine } from '../api';
 import { useT, type Key, type Lang } from '../i18n';
@@ -11,6 +11,7 @@ import { FILM_TECHNIQUES } from '../techniques';
 import { TEMPLATES } from '../templates';
 import { Button, cx, inputClass } from '../ui';
 import { BriefModal, GuideSwitch, useGuide } from './coach';
+import { CopyModal } from './copy';
 
 /** Style cards. `words` is what the models are told; the label shown comes from the text table. */
 const LENGTHS = [10, 15, 30, 60];
@@ -54,6 +55,7 @@ export function ListPage({ config }: { config: Config }) {
   }, [seconds]);
 
   const [tell, setTell] = useState<string[]>([]);
+  const [auto, setAuto] = useState(false);
   const guide = useGuide();
   const [asking, setAsking] = useState(false);
   // With the guide on, a few questions come first; their answers go along with the idea.
@@ -64,7 +66,7 @@ export function ListPage({ config }: { config: Config }) {
     setError('');
     try {
       const words = style.trim() || STYLES.find((s) => s.id === picked)?.words || '';
-      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect });
+      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect, auto });
       navigate('/p/' + r.id);
     } catch (e) { setError(errorText(e, t, has)); setBusy(false); }
   };
@@ -168,6 +170,9 @@ export function ListPage({ config }: { config: Config }) {
                 </div>
               </div>
               <div className="flex-1" />
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-dim" title={t('auto.newHint')}>
+                <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-[var(--pri)]" />{t('auto.new')}
+              </label>
               <GuideSwitch />
               {credits !== null && <span className="text-xs text-mute">{t('new.about', { n: credits.toLocaleString() })}</span>}
               <Button kind="primary" type="submit" disabled={busy} className="px-6"><Clapperboard size={16} aria-hidden />{t('new.start')}</Button>
@@ -229,7 +234,25 @@ function ProjectCard({ p }: { p: ProjectLine }) {
   const [over, setOver] = useState(false);
   const done = p.step === null && p.nodes > 1;
   const part = p.nodes ? Math.round((p.confirmed / p.nodes) * 100) : 0;
+  // Right-click on a card: what else can be done with the project, kept off the card itself.
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [copying, setCopying] = useState(false);
+  useEffect(() => {
+    if (!menu) return;
+    const off = () => setMenu(null);
+    window.addEventListener('click', off);
+    window.addEventListener('scroll', off, true);
+    return () => { window.removeEventListener('click', off); window.removeEventListener('scroll', off, true); };
+  }, [menu]);
   return (
+    <>
+    {menu && (
+      <div role="menu" className="fixed z-50 min-w-36 rounded-xl border border-line bg-card p-1 text-sm shadow-2xl" style={{ left: menu.x, top: menu.y }}>
+        <button type="button" role="menuitem" onClick={() => setCopying(true)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-soft"><Copy size={14} aria-hidden />{t('copy.title')}</button>
+      </div>
+    )}
+    {copying && <CopyModal id={p.id} title={p.title} close={() => setCopying(false)} />}
+    <div onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY }); }}>
     <Link to={'/p/' + p.id} className="group block overflow-hidden rounded-2xl border border-line bg-card transition hover:-translate-y-0.5 hover:border-pri hover:shadow-xl hover:shadow-black/30">
       <div className="relative aspect-video bg-soft" onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
         {p.cover
@@ -254,5 +277,7 @@ function ProjectCard({ p }: { p: ProjectLine }) {
         </div>
       </div>
     </Link>
+    </div>
+    </>
   );
 }
