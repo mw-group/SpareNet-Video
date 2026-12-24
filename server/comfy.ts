@@ -15,6 +15,8 @@ export interface ComfyOptions {
   megapixels?: number;
   steps?: number;
   models?: Partial<typeof MODELS>;
+  /** Sent with every request, for a server behind an access gate. */
+  headers?: Record<string, string>;
   fetcher?: typeof fetch;
 }
 
@@ -75,6 +77,19 @@ export function graphFor(ask: Ask, pictures: string[], o: { megapixels: number; 
   };
 }
 
+/**
+ * A fetch that adds fixed headers to every request. Used when the ComfyUI server sits behind a gate that lets
+ * only callers with a token through: the token travels in headers and is never part of the address.
+ */
+export function withHeaders(extra: Record<string, string> | undefined, go: typeof fetch = fetch): typeof fetch {
+  if (!extra || !Object.keys(extra).length) return go;
+  return ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    for (const [k, v] of Object.entries(extra)) headers.set(k, v);
+    return go(input, { ...init, headers });
+  }) as typeof fetch;
+}
+
 const toBase64 = (bytes: Uint8Array): string => {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -131,7 +146,7 @@ export async function comfyQueue(base: string, go: typeof fetch, graph: unknown)
 
 export function comfyVideo(options: ComfyOptions): Adapter {
   const base = options.url.replace(/\/+$/, '');
-  const go = options.fetcher ?? fetch;
+  const go = withHeaders(options.headers, options.fetcher ?? fetch);
   const settings = { megapixels: options.megapixels ?? 0.4, steps: options.steps ?? 20, models: { ...MODELS, ...options.models } };
   const perSecond = options.perSecond ?? 14;
 

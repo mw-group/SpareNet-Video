@@ -1191,3 +1191,13 @@ test('the final cut on the video server: clips in order, a fade unpacks only its
   const own = ffmpegGraph([{ name: 'a.mp4' }, { name: 'b.mp4', fade: true }], null, { width: 832, height: 480 });
   assert.deepEqual(JSON.parse(String(own.save!.inputs.plan)), { cuts: [{ file: 'a.mp4', fade: false }, { file: 'b.mp4', fade: true }], music: null, width: 832, height: 480 });
 });
+
+test('a video server behind a gate gets the token headers on every request, and none without a token', async () => {
+  const { withHeaders } = await import('./comfy.ts');
+  const seen: (string | null)[] = [];
+  const base = (async (_u: unknown, init?: RequestInit) => { seen.push(new Headers(init?.headers).get('cf-access-client-id')); return new Response('{}'); }) as typeof fetch;
+  await withHeaders({ 'CF-Access-Client-Id': 'abc' }, base)('http://c/x', { method: 'POST', headers: { 'content-type': 'application/json' } });
+  await withHeaders({ 'CF-Access-Client-Id': 'abc' }, base)('http://c/y');
+  await withHeaders(undefined, base)('http://c/z');
+  assert.deepEqual(seen, ['abc', 'abc', null]);
+});

@@ -7,7 +7,7 @@
 // size and frame rate, as the clips this service makes do.
 
 import type { Adapter, Ask } from './adapters.ts';
-import { comfyPoll, comfyQueue, comfyUpload, sizeFor } from './comfy.ts';
+import { comfyPoll, comfyQueue, comfyUpload, sizeFor, withHeaders } from './comfy.ts';
 
 export interface ComfyComposeOptions {
   url: string;
@@ -17,6 +17,8 @@ export interface ComfyComposeOptions {
    * machine and so cuts exactly like the ffmpeg cut on this machine: both halves of a fade, faded sound, looped music.
    */
   how?: 'nodes' | 'ffmpeg';
+  /** Sent with every request, for a server behind an access gate. */
+  headers?: Record<string, string>;
   load: (file: string) => Promise<{ mime: string; bytes: Uint8Array } | null>;
   fetcher?: typeof fetch;
 }
@@ -79,7 +81,7 @@ const EXT: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm', 
 
 export function comfyCompose(options: ComfyComposeOptions): Adapter {
   const base = options.url.replace(/\/+$/, '');
-  const go = options.fetcher ?? fetch;
+  const go = withHeaders(options.headers, options.fetcher ?? fetch);
   // What the finished film is made of, remembered from the moment it was queued until it is fetched.
   const facts = new Map<string, { shots: number; music: boolean; seconds: number }>();
 
