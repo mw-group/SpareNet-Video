@@ -1414,6 +1414,10 @@ test('the dashboard counts each day once, and shows each level its own half', as
   assert.deepEqual(all.rows[0], { day: all.rows[0].day });
   assert.deepEqual([all.byModel[0].model, all.top[0].email, all.open.queued], ['m-one', 'maker@dev.local', 0]);
   assert.equal((await s.call('GET', '/api/admin/dashboard?days=5')).data.rows.length, 30);
+  // Growth: three people today, none before the week shown; one more who joined ten days ago counts as "before".
+  await s.db.run("insert into video_users (id, email, name, created_at) values ('old', 'old@dev.local', 'old', ?)", new Date(Date.now() - 10 * 86400_000).toISOString());
+  const grown = (await s.call('GET', '/api/admin/dashboard?days=7')).data;
+  assert.deepEqual([grown.users, grown.usersBefore, grown.week], [3, 1, { now: 2, before: 1 }]);
   await s.signIn('ops@dev.local');
   const ops = (await s.call('GET', '/api/admin/dashboard')).data;
   assert.deepEqual([ops.people, ops.money, ops.rows.at(-1).income, ops.byModel, ops.rows.at(-1).active], [true, false, undefined, undefined, 1]);

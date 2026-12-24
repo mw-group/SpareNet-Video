@@ -94,6 +94,11 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
       put(jobs.map((j) => ({ day: j.day, n: j.n, k: j.status === 'failed' ? 'failed' : (CAPABILITY[j.kind] ?? 'other') })), 'jobs');
       out.open = { queued: (await db.get<{ n: number }>(`select count(*) n from video_jobs where status = 'queued'`))?.n ?? 0, running: (await db.get<{ n: number }>(`select count(*) n from video_jobs where status = 'running'`))?.n ?? 0 };
       out.users = (await db.get<{ n: number }>('select count(*) n from video_users'))?.n ?? 0;
+      // For growth: how many there were before the first day shown, and the newcomers of the last seven days against the seven before.
+      const week = (back: number) => new Date(Date.parse(today) - 9 * 3600_000 - back * 86400_000).toISOString();
+      const joinedIn = async (from: string, to: string) => (await db.get<{ n: number }>('select count(*) n from video_users where created_at >= ? and created_at < ?', from, to))?.n ?? 0;
+      out.usersBefore = (await db.get<{ n: number }>('select count(*) n from video_users where created_at < ?', since))?.n ?? 0;
+      out.week = { now: await joinedIn(week(6), week(-1)), before: await joinedIn(week(13), week(6)) };
       out.failed = await db.all(`select j.id, j.error, j.done_at, n.kind, p.id project_id, p.title project, u.email from video_jobs j join video_nodes n on n.id = j.node_id join video_projects p on p.id = n.project_id join video_users u on u.id = j.user_id
         where j.status = 'failed' order by j.done_at desc limit 10`);
     }
