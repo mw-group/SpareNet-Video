@@ -60,9 +60,9 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
     if (!accounts) return;
     if (!email.trim() || !password) return t('app.enterBoth');
     if (password.length < 8) return t('app.shortPassword');
-    const res = await fetch(`${accounts.url}/auth/v1/signup`, {
+    const res = await fetch(`${accounts.url}/auth/v1/signup?redirect_to=${encodeURIComponent(location.origin + '/signin')}`, {
       method: 'POST', headers: { apikey: accounts.key, 'content-type': 'application/json' },
-      body: JSON.stringify({ email: email.trim(), password, data: { display_name: name.trim() || email.trim().split('@')[0] } }),
+      body: JSON.stringify({ email: email.trim(), password, data: { display_name: name.trim() || email.trim().split('@')[0], account_type: 'customer' } }),
     }).catch(() => null);
     if (!res) return t('app.noAccountService');
     if (!res.ok) return t('app.signUpFailed');
@@ -74,8 +74,33 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
     return ' ';
   });
 
+  // The other two ways go out to the account system's own page and come back with a token after the "#".
+  const leave = (provider: string) => {
+    if (!accounts) return;
+    location.href = `${accounts.url}/auth/v1/authorize?provider=${encodeURIComponent(provider)}&redirect_to=${encodeURIComponent(location.origin + '/signin')}`;
+  };
+  const other = 'flex h-10 w-full items-center justify-center gap-2.5 rounded-full border border-line bg-card text-sm text-ink transition hover:bg-soft';
+
   return (
     <div className="mx-auto w-full max-w-sm py-2">
+      {accounts && (
+        <div className="mb-4 space-y-2">
+          <button type="button" className={other} onClick={() => leave('google')}>
+            <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" aria-hidden>
+              <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.300-2.100 3.500-5.200 3.500-8.700z" />
+              <path fill="#34A853" d="M12 24c3.200 0 6-1.100 8-2.900l-3.900-3c-1.100.700-2.500 1.200-4.100 1.200-3.100 0-5.800-2.100-6.700-5H1.300v3.100A12 12 0 0 0 12 24z" />
+              <path fill="#FBBC05" d="M5.300 14.300a7.200 7.200 0 0 1 0-4.600V6.600H1.300a12 12 0 0 0 0 10.800l4-3.100z" />
+              <path fill="#EA4335" d="M12 4.800c1.800 0 3.300.600 4.600 1.800l3.400-3.400A12 12 0 0 0 1.300 6.600l4 3.100c.900-2.800 3.600-4.900 6.700-4.900z" />
+            </svg>
+            {t('app.with', { name: 'Google' })}
+          </button>
+          <button type="button" className={other} onClick={() => leave('custom:line')}>
+            <span aria-hidden className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[#06C755] text-[7px] font-bold leading-none text-white">LINE</span>
+            {t('app.with', { name: 'LINE' })}
+          </button>
+          <div className="flex items-center gap-3 pt-2 text-xs text-mute"><span className="h-px flex-1 bg-line" />{t('app.or')}<span className="h-px flex-1 bg-line" /></div>
+        </div>
+      )}
       {accounts ? (
         <form onSubmit={(e) => { e.preventDefault(); setNote(''); void (fresh ? withNew() : withPassword()); }} className="space-y-3">
           {note && <p className="rounded-xl bg-pri-s px-3 py-2 text-sm text-ink">{note}</p>}
@@ -107,7 +132,16 @@ function App() {
   // Signing in happens in a box over the page for visitors, not on a page of its own.
   const [signing, setSigning] = useState(false);
   const load = useCallback(() => { void api<Me>('/me').then(setMe, () => setMe({ user: null, balance: null })); }, []);
-  useEffect(() => { load(); void api<Config>('/config').then(setConfig); }, [load]);
+  useEffect(() => {
+    // Coming back from Google, LINE or a confirmation mail, the account system leaves its token after the "#".
+    // It is taken off the address at once and exchanged for our own session; nothing of it is kept here.
+    const back = new URLSearchParams(location.hash.slice(1));
+    const token = back.get('access_token');
+    if (token || back.has('error')) history.replaceState(null, '', location.pathname + location.search);
+    const enter = token ? api('/session', { token }).then(() => navigate('/new'), () => navigate('/signin')) : Promise.resolve();
+    void enter.then(load);
+    void api<Config>('/config').then(setConfig);
+  }, [load]);
   if (!me || !config) return null;
 
   const project = match('/p/:id', path);
