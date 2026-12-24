@@ -386,7 +386,7 @@ test('the admin pages are for the admin list only and show users, work, prices a
   assert.equal(v.nodes.find((n: any) => n.kind === 'character_design').price, 4);
 
   // Models: the work goes to the one chosen, and the choice is kept.
-  assert.deepEqual(set.models.find((m: any) => m.capability === 'image'), { capability: 'image', current: 'fake-image', choices: ['first', 'second'], chosen: 'first' });
+  assert.deepEqual(set.models.find((m: any) => m.capability === 'image'), { capability: 'image', absent: false, current: 'fake-image', choices: ['first', 'second'], chosen: 'first' });
   assert.equal((await s.call('POST', '/api/admin/models', { capability: 'image', name: 'nope' })).data.error, 'bad_model');
   await s.call('POST', '/api/admin/models', { capability: 'image', name: 'second' });
   set = (await s.call('GET', '/api/admin/settings')).data;
@@ -1424,4 +1424,20 @@ test('the dashboard counts each day once, and shows each level its own half', as
   await s.signIn('money@dev.local');
   const fin = (await s.call('GET', '/api/admin/dashboard')).data;
   assert.deepEqual([fin.people, fin.money, fin.rows.at(-1).income, fin.rows.at(-1).joined, fin.failed], [false, true, 8_000_000, undefined, undefined]);
+});
+
+test('with no model for music a film is planned, priced and cut without it, and no stand-in is offered', async () => {
+  const plain = setup({ polls: 1 });
+  const s = setup({ polls: 1 }, { absent: ['sound'], admins: ['boss@dev.local'] });
+  await plain.signIn('m@dev.local', 50_000_000);
+  await s.signIn('m@dev.local', 50_000_000);
+  assert.equal((await s.call('GET', '/api/estimate?seconds=20')).data.cost < (await plain.call('GET', '/api/estimate?seconds=20')).data.cost, true);
+  assert.deepEqual([(await s.call('GET', '/api/config')).data.steps.includes('sound'), (await plain.call('GET', '/api/config')).data.steps.includes('sound')], [false, true]);
+  const id = await drive(s);
+  const view = (await s.call('GET', `/api/projects/${id}`)).data;
+  assert.equal(view.nodes.some((n: any) => n.kind === 'music'), false);
+  assert.equal(view.nodes.find((n: any) => n.kind === 'final').status, 'confirmed');
+  await s.signIn('boss@dev.local');
+  const sound = (await s.call('GET', '/api/admin/settings')).data.models.find((m: any) => m.capability === 'sound');
+  assert.deepEqual([sound.absent, sound.choices], [true, []]);
 });

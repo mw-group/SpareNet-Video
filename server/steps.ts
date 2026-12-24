@@ -82,7 +82,8 @@ function cast(script: Script, shot: Script['shots'][number]): string[] {
 }
 
 /** Every node a confirmed script leads to. The script node itself is not in the list. */
-export function expand(script: Script): NodeSpec[] {
+/** `music` false leaves the music out: there is nothing that can make it, and the film is cut without it. */
+export function expand(script: Script, music = true): NodeSpec[] {
   const out: NodeSpec[] = [];
   for (const c of script.characters) {
     out.push({ key: `char:${c.id}:design`, step: 'characters', kind: 'character_design', title: c.name, needs: [SCRIPT_KEY] });
@@ -100,8 +101,8 @@ export function expand(script: Script): NodeSpec[] {
     out.push({ key: `shot:${k.id}:board`, step: 'storyboard', kind: 'board', title: String(i + 1), needs });
     out.push({ key: `shot:${k.id}:video`, step: 'videos', kind: 'shot', title: String(i + 1), needs: [`shot:${k.id}:board`] });
   });
-  out.push({ key: 'music', step: 'sound', kind: 'music', title: '', needs: [SCRIPT_KEY] });
-  out.push({ key: 'final', step: 'final', kind: 'final', title: '', needs: ['music', ...script.shots.map((k) => `shot:${k.id}:video`)] });
+  if (music) out.push({ key: 'music', step: 'sound', kind: 'music', title: '', needs: [SCRIPT_KEY] });
+  out.push({ key: 'final', step: 'final', kind: 'final', title: '', needs: [...(music ? ['music'] : []), ...script.shots.map((k) => `shot:${k.id}:video`)] });
   return out;
 }
 

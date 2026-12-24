@@ -3,7 +3,7 @@
 // No ffmpeg here: the final cut is made on the video server. This file has no Node imports.
 
 import { supabaseAccounts } from './accounts.ts';
-import { fakeAdapters, type Adapter, type Capability } from './adapters.ts';
+import { CAPABILITIES, fakeAdapters, type Adapter, type Capability } from './adapters.ts';
 import type { Deps } from './app.ts';
 import { claudePlanner, claudeRelook, claudeRetake, claudeSee, claudeText } from './claude.ts';
 import { comfyVideo } from './comfy.ts';
@@ -40,8 +40,7 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
   const choices: Partial<Record<Capability, Record<string, Adapter>>> = {};
   // The real model, when there is one, comes first: the first choice is the one used until an admin picks another.
   const offer = (c: Capability, ...real: Adapter[]) => {
-    const standIn = adapters[c];
-    choices[c] = { ...Object.fromEntries(real.map((a) => [a.name, a])), [standIn.name]: standIn };
+    choices[c] = Object.fromEntries(real.map((a) => [a.name, a]));
     adapters[c] = real[0]!;
   };
   const limit = Number(s.VIDEO_SPEND_LIMIT_USD ?? 0);
@@ -54,6 +53,9 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
     admins: (s.VIDEO_ADMINS ?? '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean),
     adminIps: (s.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean),
   };
+
+  // Once anything real is connected, nothing is faked any more: a kind of work without a model is simply not done.
+  const settle = () => { deps.absent = Object.keys(choices).length ? CAPABILITIES.filter((c) => !choices[c]) : []; };
 
   if (s.STRIPE_SECRET_KEY && s.STRIPE_WEBHOOK_SECRET) {
     const key = s.STRIPE_SECRET_KEY;
@@ -80,5 +82,6 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
     offer('video', comfyVideo({ url, load: files.get, headers }));
     offer('compose', comfyCompose({ url, load: files.get, headers, how: 'ffmpeg' }), comfyCompose({ url, load: files.get, headers, how: 'nodes' }));
   }
+  settle();
   return deps;
 }

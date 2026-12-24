@@ -2,14 +2,13 @@
 // cost, and the prices. Every route here is reached only by an address on the admin list (app.ts checks).
 // This file has no Node imports.
 
-import type { Ask, Capability } from './adapters.ts';
+import { CAPABILITIES, type Ask, type Capability } from './adapters.ts';
 import type { Deps } from './app.ts';
 import { PER_SECOND, Problem, cancelJob, viewAny } from './engine.ts';
 import { adjust, balanceOf } from './ledger.ts';
 import { CAPABILITY } from './steps.ts';
 import { setWorkState, works } from './works.ts';
 
-const CAPABILITIES: Capability[] = ['text', 'image', 'video', 'sound', 'compose'];
 
 /** The model's own price for one piece of a kind (one second for the kinds priced by the second). */
 function ownPrice(deps: Deps, kind: string): number {
@@ -204,7 +203,7 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
     const set = new Map(rows.map((r) => [r.key, r.value]));
     return {
       prices: Object.keys(CAPABILITY).map((kind) => ({ kind, capability: CAPABILITY[kind], perSecond: PER_SECOND.includes(kind), own: ownPrice(deps, kind), set: set.has('price.' + kind) ? Number(set.get('price.' + kind)) : null })),
-      models: CAPABILITIES.map((c) => ({ capability: c, current: deps.adapters[c].name, choices: Object.keys(deps.choices?.[c] ?? {}), chosen: Object.entries(deps.choices?.[c] ?? {}).find(([, a]) => a === deps.adapters[c])?.[0] ?? null })),
+      models: CAPABILITIES.map((c) => ({ capability: c, absent: !!deps.absent?.includes(c), current: deps.adapters[c].name, choices: Object.keys(deps.choices?.[c] ?? {}), chosen: Object.entries(deps.choices?.[c] ?? {}).find(([, a]) => a === deps.adapters[c])?.[0] ?? null })),
       spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
     };
   }

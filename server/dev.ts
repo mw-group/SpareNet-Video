@@ -9,7 +9,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { supabaseAccounts } from './accounts.ts';
 import { applyModels } from './admin.ts';
-import { fakeAdapters, type Adapter, type Adapters, type Capability } from './adapters.ts';
+import { CAPABILITIES, fakeAdapters, type Adapter, type Adapters, type Capability } from './adapters.ts';
 import { handle, type Deps } from './app.ts';
 import { claudePlanner, claudeRelook, claudeRetake, claudeSee, claudeText } from './claude.ts';
 import { comfyVideo } from './comfy.ts';
@@ -56,7 +56,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   const using: string[] = [];
   // The real model, when there is one, comes first: the first choice is the one used until an admin picks another.
   const choices: Partial<Record<Capability, Record<string, Adapter>>> = {};
-  const offer = (c: Capability, real: Adapter) => { choices[c] = { [real.name]: real, [adapters[c].name]: adapters[c] }; adapters[c] = real; using.push(`${c} ${real.name}`); };
+  const offer = (c: Capability, real: Adapter) => { choices[c] = { [real.name]: real }; adapters[c] = real; using.push(`${c} ${real.name}`); };
   // The stand-in for bringing the script in step with a changed picture: the change is simply appended.
   let relook: Relook = async (input) => `${input.look} (${input.change})`;
   // Reading a picture needs a real model; without one the script's words are left as they are.
@@ -100,13 +100,14 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
       : (w === 'comfy' || w === 'comfy-ffmpeg') && e.VIDEO_COMFY_URL ? [comfyCompose({ url: e.VIDEO_COMFY_URL, load: files.get, headers: gate, how: w === 'comfy' ? 'nodes' : 'ffmpeg' })] : []
   ));
   if (cutters.length) {
-    const standIn = adapters.compose;
     offer('compose', cutters[0]!);
-    choices.compose = { ...Object.fromEntries(cutters.map((c) => [c.name, c])), [standIn.name]: standIn };
+    choices.compose = Object.fromEntries(cutters.map((c) => [c.name, c]));
   }
   console.log(using.length ? `video: real models in use: ${using.join(', ')}${limit > 0 ? `; spending limit ${limit} USD` : ''}` : 'video: stand-in models only');
   const admins = (e.VIDEO_ADMINS ?? 'admin@dev.local').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
-  return { adapters, planner, relook, see, retake, choices, spend, admins };
+  // Once anything real is connected, nothing is faked any more: a kind of work without a model is simply not done.
+  const absent = using.length ? CAPABILITIES.filter((c) => !choices[c]) : [];
+  return { adapters, planner, relook, see, retake, choices, spend, admins, absent };
 }
 
 export async function devApi(file?: string) {
@@ -115,8 +116,8 @@ export async function devApi(file?: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = openLocal(path);
   const files = localFiles(db);
-  const { adapters, planner, relook, see, retake, choices, spend, admins } = realOrFake(db, files, here);
-  const deps: Deps = { db, adapters, planner, relook, see, retake, choices, spend, admins, adminIps: (process.env.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean), files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+  const { adapters, planner, relook, see, retake, choices, spend, admins, absent } = realOrFake(db, files, here);
+  const deps: Deps = { db, adapters, planner, relook, see, retake, choices, spend, admins, absent, adminIps: (process.env.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean), files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
   // Top-up in development: a Stripe key file (a test-mode key) turns it on. Stripe cannot reach this machine,
   // so a payment is put in when the user comes back from the payment page; the signing secret is optional.

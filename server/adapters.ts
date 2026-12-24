@@ -3,6 +3,7 @@
 // This file has no Node imports.
 
 export type Capability = 'text' | 'image' | 'video' | 'sound' | 'compose';
+export const CAPABILITIES: Capability[] = ['text', 'image', 'video', 'sound', 'compose'];
 
 /** A picture handed to a model as "this is what X looks like". */
 export interface Ref { file: string; label: string }

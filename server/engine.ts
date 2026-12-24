@@ -3,7 +3,7 @@
 // content of a node: that comes from a model through an adapter.
 // This file has no Node imports.
 
-import type { Adapters, Ask, Made, MadeFile, Ref } from './adapters.ts';
+import type { Adapters, Ask, Capability, Made, MadeFile, Ref } from './adapters.ts';
 import type { Db } from './db.ts';
 import { balanceOf, charge, hold, release, type Balance } from './ledger.ts';
 import { CAPABILITY, SCRIPT_KEY, STEPS, buildAsk, checkScript, expand, type Project, type Script, type Step, type Upstream } from './steps.ts';
@@ -28,6 +28,8 @@ export interface Env {
   /** Proposes other ways to film one shot. Without it the pages do not offer them. */
   retake?: Retake;
   now?: () => Date;
+  /** Kinds of work no model is connected for. What needs them is left out of a film instead of being faked. */
+  absent?: Capability[];
   /** How often one job may be handed to a model before it counts as failed. */
   maxTries?: number;
   /** How many jobs of one user may be with a model at the same time. */
@@ -239,7 +241,7 @@ export async function runStep(env: Env, user: string, projectId: string, step: s
 
 /** After a script is confirmed: add the nodes it calls for, drop the ones it no longer has, set what needs what. */
 async function reconcile(env: Env, project: string, script: Script) {
-  const specs = expand(script);
+  const specs = expand(script, !env.absent?.includes('sound'));
   const have = new Map((await nodesOf(env, project)).map((n) => [n.key, n]));
   const wanted = new Set([SCRIPT_KEY, ...specs.map((s) => s.key)]);
   for (const [key, n] of have) {
@@ -790,7 +792,7 @@ export async function estimate(env: Env, seconds: number): Promise<number> {
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
   const shots = Math.max(1, Math.round(seconds / TYPICAL.shotSeconds));
   const one = (kind: string, secs?: number) => priceOf(env, kind, { capability: CAPABILITY[kind], task: kind, prompt: '', refs: [], seconds: secs });
-  let sum = await one('script') + await one('music', seconds) + await one('final');
+  let sum = await one('script') + (env.absent?.includes('sound') ? 0 : await one('music', seconds)) + await one('final');
   sum += TYPICAL.characters * (await one('character_design') + await one('character_turn') + await one('character_faces'));
   sum += TYPICAL.scenes * (await one('scene_main') + await one('scene_views'));
   sum += shots * (await one('board') + await one('shot', Math.ceil(seconds / shots)));
@@ -830,7 +832,8 @@ export async function view(env: Env, user: string, projectId: string) {
   let stage: Stage = { step: null, state: 'done', cost: 0, count: 0 };
   for (const step of STEPS) {
     const mine = out.filter((n) => n.step === step);
-    if (mine.length && mine.every((n) => n.status === 'confirmed')) continue;
+    // A step with nothing in it (music, when no model makes it) is not a step of this project.
+    if (!mine.length || mine.every((n) => n.status === 'confirmed')) continue;
     const some = (...s: Status[]) => mine.filter((n) => s.includes(n.status));
     const startable = some('ready', 'failed');
     if (some('queued', 'running').length) stage = { step, state: 'working', cost: 0, count: some('queued', 'running').length };
