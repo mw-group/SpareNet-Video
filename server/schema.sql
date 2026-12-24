@@ -8,6 +8,15 @@ create table if not exists video_users (
   created_at text not null
 );
 
+-- What a user chose to be shown as here. The name in video_users comes from the shared account at every
+-- sign-in and is never written by us; this row, when there is one, is shown in its place.
+create table if not exists video_profiles (
+  user_id text primary key references video_users(id),
+  name text not null default '',
+  avatar text,
+  updated_at text not null
+);
+
 create table if not exists video_sessions (
   token text primary key,
   user_id text not null references video_users(id),

@@ -464,7 +464,7 @@ test('a shared account signs in with its token; a wrong token does not', async (
   assert.equal((await s.call('POST', '/api/session', { token: 'bad' })).status, 401);
   assert.equal((await s.call('GET', '/api/me')).data.user, null);
   assert.equal((await s.call('POST', '/api/session', { token: 'good' })).status, 200);
-  assert.deepEqual((await s.call('GET', '/api/me')).data.user, who);
+  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { ...who, avatar: null });
   // Signing in again keeps the same user and takes a changed name over.
   who.name = 'Aki K';
   await s.call('POST', '/api/session', { token: 'good' });
@@ -1290,4 +1290,23 @@ test('a join made in the cut goes into the plan of the film, and a filmed join i
   assert.deepEqual((final.input as any).cuts.map((c: any) => c.how ?? ''), ['', 'wipe', '']);
   assert.match(buildAsk('shot:k2:video', 'shot', project, script, new Map(), limits).prompt, /ends while a movement is still going on/);
   assert.match(buildAsk('shot:k3:video', 'shot', project, script, new Map(), limits).prompt, /begins in the middle of a movement/);
+});
+
+test('a user chooses the name and the face shown here, and signing in again does not undo it', async () => {
+  const s = setup();
+  await s.signIn('mika@dev.local');
+  assert.deepEqual([(await s.call('GET', '/api/me')).data.user.name, (await s.call('GET', '/api/me')).data.user.avatar], ['mika', null]);
+  assert.equal((await s.call('POST', '/api/profile', { name: 'x'.repeat(41) })).data.error, 'bad_name');
+  assert.equal((await s.call('POST', '/api/profile', { avatar: { mime: 'image/svg+xml', data: 'AAAA' } })).data.error, 'bad_picture');
+  assert.equal((await s.call('POST', '/api/profile', { avatar: { mime: 'image/png', data: '<script>' } })).data.error, 'bad_picture');
+  const saved = (await s.call('POST', '/api/profile', { name: '  Mika K  ', avatar: { mime: 'image/png', data: 'iVBORw0KGgo=' } })).data.user;
+  assert.equal(saved.name, 'Mika K');
+  assert.match(saved.avatar, /^\/api\/files\/[0-9a-f-]{36}$/);
+  await s.signIn('mika@dev.local');
+  assert.deepEqual((await s.call('GET', '/api/me')).data.user, { id: saved.id, email: 'mika@dev.local', name: 'Mika K', avatar: saved.avatar });
+  // Only the name changes; then the face goes; an empty name falls back to the account's own.
+  assert.equal((await s.call('POST', '/api/profile', { name: 'M' })).data.user.avatar, saved.avatar);
+  assert.deepEqual((await s.call('POST', '/api/profile', { name: '', avatar: null })).data.user, { id: saved.id, email: 'mika@dev.local', name: 'mika', avatar: null });
+  const out = setup();
+  assert.equal((await out.call('POST', '/api/profile', { name: 'x' })).status, 401);
 });
