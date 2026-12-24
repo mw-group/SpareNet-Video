@@ -103,7 +103,7 @@ function App() {
       {!project && <Side me={me} config={config} path={path} langs={langs} reload={load} />}
       <main className="min-h-0 min-w-0 flex-1">
         {me.admin && path.startsWith('/admin') ? <AdminPage />
-          : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} />
+          : project ? <ProjectPage key={project.id} id={project.id} onBalance={load} chat={config.chat} retake={!!config.retake} />
           : path === '/projects' ? <ProjectsPage />
           : path === '/library' ? <LibraryPage />
           : path === '/templates' ? <TemplatesPage />

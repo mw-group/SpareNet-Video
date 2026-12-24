@@ -3,18 +3,19 @@
 
 import { Check, Coins, History, ImageUp, Images, LayoutGrid, Loader2, Pencil, RefreshCw, Send, Workflow, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, PICTURE_KINDS, api, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
+import { ApiError, PICTURE_KINDS, api, type Finding, type Message, type Node, type ProjectView, type Status, type Version } from '../api';
 import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Link } from '../router';
 import { Button, Modal, Pill, cx, inputClass, type Tone } from '../ui';
 import { Canvas } from './canvas';
+import { AfterFilm, FilmAdvice, GuideSwitch, ShotCoach, StepGuide } from './coach';
 import { LibraryGrid } from './more';
 import { EntryEditor, ScriptEditor, hasEntry } from './script-editor';
 
 export const TONE: Record<Status, Tone> = { waiting: 'neutral', ready: 'pri', queued: 'warn', running: 'warn', review: 'pri', confirmed: 'ok', failed: 'err', stale: 'warn' };
 
-export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: () => void; chat: boolean }) {
+export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBalance: () => void; chat: boolean; retake: boolean }) {
   const { t, has } = useT();
   const [view, setView] = useState<ProjectView | null>(null);
   const [error, setError] = useState('');
@@ -71,6 +72,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
             <Coins size={14} aria-hidden /><span className="font-semibold text-ink tabular-nums">{view.balance.free.toLocaleString()}</span>
             {view.balance.held > 0 && <span className="text-mute">{t('app.held', { n: view.balance.held })}</span>}
           </Link>
+          <GuideSwitch />
           <div className="flex rounded-full bg-soft p-0.5">
             {(['canvas', 'list'] as const).map((m) => (
               <button key={m} type="button" onClick={() => choose(m)} className={cx('flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', mode === m ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
@@ -85,7 +87,7 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
             <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} edit={() => setEditing(true)} />
             {pickedNode && (
               <div className="absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
-                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} />
+                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} advice={view.advice} retake={retake} />
               </div>
             )}
           </div>
@@ -124,7 +126,9 @@ export function ProjectPage({ id, onBalance, chat }: { id: string; onBalance: ()
             )}
           </div>
         )}
+        {chat && view.nodes.some((n) => n.kind === 'final' && n.version) && <AfterFilm send={(text) => act(`/projects/${id}/chat`, { text })} />}
         {chat && <ChatBox send={(text) => act(`/projects/${id}/chat`, { text })} />}
+        <StepGuide step={stage.step ?? (stage.state === 'done' ? 'final' : null)} name={stepName(stage.step ?? 'final')} />
         <div className="border-t border-line p-4">
           {error && <p className="mb-2 text-sm text-err">{error}</p>}
           <p className="text-sm">
@@ -259,7 +263,7 @@ export function ScriptText({ data }: { data: any }) {
   );
 }
 
-function NodeCard({ node, act, openHistory, close, own, edit, script, reload }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void; script?: Node; reload?: () => Promise<void> }) {
+function NodeCard({ node, act, openHistory, close, own, edit, script, reload, advice, retake }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void; script?: Node; reload?: () => Promise<void>; advice?: Finding[]; retake?: boolean }) {
   const { t } = useT();
   const [note, setNote] = useState('');
   const busy = node.status === 'queued' || node.status === 'running';
@@ -275,6 +279,8 @@ function NodeCard({ node, act, openHistory, close, own, edit, script, reload }: 
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
       {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: node.version.cost })}</div>}
       {node.free && <p className="text-sm whitespace-pre-wrap text-dim">{node.free.prompt}</p>}
+      {node.kind === 'script' && advice && <FilmAdvice advice={advice} />}
+      {script && reload && advice && (node.kind === 'board' || node.kind === 'shot') && <ShotCoach key={'coach:' + node.id + ':' + script.version?.id} node={node} script={script} advice={advice} retake={!!retake} done={reload} />}
       {/* In the detail panel the words of the script behind this node can be changed in place, once the script is settled. */}
       {script && reload && hasEntry(node) && script.status === 'confirmed' && <EntryEditor key={node.id + ':' + script.version?.id} node={node} script={script} done={reload} />}
       {node.own && <p className="text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</p>}

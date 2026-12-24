@@ -27,7 +27,9 @@ export async function api<R = unknown>(path: string, body?: unknown, method?: 'G
 
 export interface Balance { balance: number; held: number; free: number }
 export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null; admin?: boolean }
-export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean }
+export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean; retake?: boolean }
+/** Something the check of the script points out; `fix` is the one change that would settle it. */
+export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }
 export interface ProjectLine { id: string; title: string; aspect: string; seconds: number; created_at: string; nodes: number; confirmed: number;
   /** When something was last made in it, the step it is at (null = all confirmed), a picture to show and a clip to play. */
   changed_at: string; step: string | null; cover: string | null; film: string | null }
@@ -45,7 +47,7 @@ export interface Message { id: number; role: 'system' | 'user'; code: string; de
 export interface Stage { step: string | null; state: 'ready' | 'working' | 'review' | 'waiting' | 'done'; cost: number; count: number }
 export interface ProjectView {
   project: { id: string; title: string; idea: string; style: string; aspect: string; seconds: number };
-  nodes: Node[]; stage: Stage; messages: Message[]; balance: Balance;
+  nodes: Node[]; stage: Stage; messages: Message[]; balance: Balance; advice: Finding[];
   /** Out-of-date nodes that could be made again in one go, what that costs, and how many of a running go are left. */
   refresh: { count: number; cost: number; running: number };
 }

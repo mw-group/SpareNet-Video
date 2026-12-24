@@ -14,6 +14,7 @@ import { CLIP_KINDS, PICTURE_KINDS, api, type Node, type Status } from '../api';
 import { useT, type Key } from '../i18n';
 import { Button, Pill, cx } from '../ui';
 import { AddToScript, FreeForm, Give, Menu, Place, Refs, Remove, nameOf, type Entry, type ScriptData } from './canvas-menu';
+import { CraftLine } from './coach';
 import { TONE } from './project';
 
 // Every kind of card has its own fixed size, so the canvas can lay everything out without measuring.
@@ -149,6 +150,7 @@ function Words({ node, script }: { node: Node; script: ScriptData | null }) {
       <div className="nowheel min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
         <div className="text-xs text-mute">{k.seconds}s · {script?.scenes?.find((x) => x.id === k.scene)?.name ?? k.scene}{k.characters.length ? ' · ' + k.characters.map(name).join('、') : ''}</div>
         {node.kind === 'board' && <div className="text-[13px] leading-snug">{k.picture}</div>}
+        {node.kind === 'board' && <CraftLine shot={k} />}
         {node.kind === 'board' && k.camera && <Fact label={t('canvas.camera')}>{k.camera}</Fact>}
         {k.lines.map((l, j) => <div key={j} className="text-[13px] leading-snug text-dim">{name(l.who)}：{l.text}</div>)}
         {node.kind === 'shot' && k.sound && <Fact label={t('canvas.sound')}>{k.sound}</Fact>}

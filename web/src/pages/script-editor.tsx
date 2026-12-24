@@ -8,6 +8,7 @@ import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Button, Modal, cx, inputClass } from '../ui';
 import type { ScriptData } from './canvas-menu';
+import { CraftPicker } from './coach';
 
 type Script = Required<ScriptData>;
 type Shot = Script['shots'][number];
@@ -128,8 +129,9 @@ export function ScriptEditor({ node, close, done }: { node: Node; close: () => v
                 <Field label={t('add.scene')}>
                   <select className={small} value={k.scene} onChange={(e) => shot(i, (x) => { x.scene = e.target.value; })}>{script.scenes.map((s) => <option key={s.id} value={s.id}>{s.name || '—'}</option>)}</select>
                 </Field>
-                <Field label={t('canvas.camera')}><input className={small} value={k.camera ?? ''} maxLength={300} onChange={(e) => shot(i, (x) => { x.camera = e.target.value; })} /></Field>
+                <Field label={t('canvas.cameraMore')}><input className={small} value={k.camera ?? ''} maxLength={300} onChange={(e) => shot(i, (x) => { x.camera = e.target.value; })} /></Field>
               </div>
+              <div className="mt-2"><CraftPicker shot={k} change={(f, v) => shot(i, (x: any) => { if (v) x[f] = v; else delete x[f]; })} /></div>
               {script.characters.length > 0 && (
                 <fieldset className="mt-2">
                   <legend className="mb-1 text-xs text-dim">{t('add.cast')}</legend>
@@ -224,9 +226,10 @@ export function EntryEditor({ node, script: holder, done }: { node: Node; script
       {isShot ? (
         <>
           <Field label={t('add.picture')}><textarea className={cx(small, 'resize-y text-[13px]')} rows={4} maxLength={1000} value={draft.picture} onChange={(e) => set((d) => { d.picture = e.target.value; })} /></Field>
+          <CraftPicker shot={draft} change={(f, v) => set((d) => { if (v) d[f] = v; else delete d[f]; })} fields={['size', 'angle', 'move', 'cut']} />
           <div className="grid grid-cols-[84px_1fr] gap-2">
             <Field label={t('add.seconds')}><input className={small} type="number" min={1} max={60} value={Number.isFinite(draft.seconds) ? draft.seconds : ''} onChange={(e) => set((d) => { d.seconds = Number(e.target.value); })} /></Field>
-            <Field label={t('canvas.camera')}><input className={small} value={draft.camera ?? ''} maxLength={300} onChange={(e) => set((d) => { d.camera = e.target.value; })} /></Field>
+            <Field label={t('canvas.cameraMore')}><input className={small} value={draft.camera ?? ''} maxLength={300} onChange={(e) => set((d) => { d.camera = e.target.value; })} /></Field>
           </div>
           <div>
             <div className="mb-1 flex items-center gap-2 text-xs text-dim">{t('edit.lines')}

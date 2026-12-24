@@ -9,6 +9,7 @@ import { Link, navigate } from '../router';
 import { STYLES, STYLE_GROUPS, type StyleGroup } from '../styles';
 import { TEMPLATES } from '../templates';
 import { Button, cx, inputClass } from '../ui';
+import { BriefModal, GuideSwitch, useGuide } from './coach';
 
 /** Style cards. `words` is what the models are told; the label shown comes from the text table. */
 const LENGTHS = [10, 15, 30, 60];
@@ -51,12 +52,17 @@ export function ListPage({ config }: { config: Config }) {
     return () => clearTimeout(timer);
   }, [seconds]);
 
-  const create = async () => {
+  const guide = useGuide();
+  const [asking, setAsking] = useState(false);
+  // With the guide on, a few questions come first; their answers go along with the idea.
+  const create = async (notes?: string) => {
+    if (guide && notes === undefined) { setAsking(true); return; }
+    setAsking(false);
     setBusy(true);
     setError('');
     try {
       const words = style.trim() || STYLES.find((s) => s.id === picked)?.words || '';
-      const r = await api<{ id: string }>('/projects', { idea, style: words, seconds, aspect });
+      const r = await api<{ id: string }>('/projects', { idea: notes ? `${idea.trim()}\n\n${notes}` : idea, style: words, seconds, aspect });
       navigate('/p/' + r.id);
     } catch (e) { setError(errorText(e, t, has)); setBusy(false); }
   };
@@ -80,6 +86,7 @@ export function ListPage({ config }: { config: Config }) {
             </ol>
           </header>
 
+          {asking && <BriefModal close={() => setAsking(false)} go={(notes) => void create(notes)} />}
           <form onSubmit={(e) => { e.preventDefault(); void create(); }} className="mt-8 rounded-3xl border border-line bg-card/90 p-5 shadow-2xl shadow-black/30 backdrop-blur">
             {from && <p className="mb-2 rounded-xl bg-pri-s px-3 py-2 text-xs text-ink">{t('tpl.filled', { name: from.title[lang] })}</p>}
             <textarea className={cx(inputClass, 'h-28 resize-none border-transparent bg-transparent px-1 text-base focus:border-transparent')} aria-label={t('new.idea')} placeholder={t('new.idea')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
@@ -136,6 +143,7 @@ export function ListPage({ config }: { config: Config }) {
                 </div>
               </div>
               <div className="flex-1" />
+              <GuideSwitch />
               {credits !== null && <span className="text-xs text-mute">{t('new.about', { n: credits.toLocaleString() })}</span>}
               <Button kind="primary" type="submit" disabled={busy} className="px-6"><Clapperboard size={16} aria-hidden />{t('new.start')}</Button>
             </div>
