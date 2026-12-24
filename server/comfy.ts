@@ -81,6 +81,54 @@ const toBase64 = (bytes: Uint8Array): string => {
   return btoa(s);
 };
 
+/**
+ * Asks the ComfyUI server how a queued job is doing and, once it is through, fetches the film or clip it saved.
+ * `seconds` is the length the server measured, when it says so.
+ */
+export async function comfyPoll(base: string, go: typeof fetch, ticket: string): Promise<Progress & { seconds?: number }> {
+  const res = await go(`${base}/history/${encodeURIComponent(ticket)}`);
+  if (!res.ok) return { state: 'running' };
+  const entry = ((await res.json()) as Record<string, { status?: { status_str?: string; completed?: boolean; messages?: [string, { exception_message?: string }][] }; outputs?: Record<string, Record<string, { filename: string; subfolder: string; type: string; metadata?: { duration?: number } }[]>> }>)[ticket];
+  if (!entry) {
+    // Not in the history yet: either it waits or runs, or the server lost it (a restart empties the queue).
+    const queue = await go(base + '/queue');
+    if (!queue.ok) return { state: 'running' };
+    const q = (await queue.json()) as { queue_running: unknown[][]; queue_pending: unknown[][] };
+    const known = [...q.queue_running, ...q.queue_pending].some((row) => row[1] === ticket);
+    return known ? { state: 'running' } : { state: 'failed', error: 'lost' };
+  }
+  if (entry.status?.status_str === 'error') {
+    const why = entry.status.messages?.find((m) => m[0] === 'execution_error')?.[1]?.exception_message ?? 'the video server reported an error';
+    return { state: 'failed', error: why.slice(0, 300) };
+  }
+  // A node that only reads a file lists that file too, as type "input": what the job made is of type "output".
+  const made = Object.values(entry.outputs ?? {}).flatMap((o) => Object.values(o).flat()).find((f) => f && typeof f.filename === 'string' && f.type === 'output' && /\.(mp4|webm)$/i.test(f.filename));
+  if (!made) return entry.status?.completed ? { state: 'failed', error: 'the video server finished without a clip' } : { state: 'running' };
+  const clip = await go(`${base}/view?filename=${encodeURIComponent(made.filename)}&subfolder=${encodeURIComponent(made.subfolder)}&type=${encodeURIComponent(made.type)}`);
+  if (!clip.ok) return { state: 'failed', error: `the clip could not be fetched (${clip.status})` };
+  const bytes = new Uint8Array(await clip.arrayBuffer());
+  return { state: 'done', ...(made.metadata?.duration ? { seconds: made.metadata.duration } : {}), made: { file: { mime: made.filename.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4', encoding: 'base64', body: toBase64(bytes) } } };
+}
+
+/** Puts a file into the ComfyUI server's input folder and returns the name its loader nodes know it by. */
+export async function comfyUpload(base: string, go: typeof fetch, bytes: Uint8Array, mime: string, ext: string): Promise<string> {
+  const form = new FormData();
+  form.set('image', new Blob([bytes as BlobPart], { type: mime }), `service-${crypto.randomUUID()}.${ext}`);
+  form.set('overwrite', 'true');
+  const up = await go(base + '/upload/image', { method: 'POST', body: form });
+  if (!up.ok) throw new Error(`the video server did not take a file (${up.status})`);
+  const saved = (await up.json()) as { name: string; subfolder?: string };
+  return saved.subfolder ? `${saved.subfolder}/${saved.name}` : saved.name;
+}
+
+/** Queues a graph of nodes and returns the ticket to ask about it later. */
+export async function comfyQueue(base: string, go: typeof fetch, graph: unknown): Promise<string> {
+  const res = await go(base + '/prompt', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt: graph, client_id: 'video-service' }) });
+  const body = (await res.json().catch(() => ({}))) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown };
+  if (!res.ok || !body.prompt_id) throw new Error(`the video server turned the job down: ${body.error?.message ?? res.status} ${JSON.stringify(body.node_errors ?? {}).slice(0, 400)}`);
+  return body.prompt_id;
+}
+
 export function comfyVideo(options: ComfyOptions): Adapter {
   const base = options.url.replace(/\/+$/, '');
   const go = options.fetcher ?? fetch;
@@ -98,46 +146,12 @@ export function comfyVideo(options: ComfyOptions): Adapter {
         const got = await options.load(ref.file);
         // ComfyUI reads bitmap pictures only: a drawing made of shapes (a stand-in picture) is left out.
         if (!got || !/^image\/(png|jpeg|webp)$/.test(got.mime)) continue;
-        const form = new FormData();
-        form.set('image', new Blob([got.bytes as BlobPart], { type: got.mime }), `service-${crypto.randomUUID()}.${got.mime.split('/')[1]}`);
-        form.set('overwrite', 'true');
-        const up = await go(base + '/upload/image', { method: 'POST', body: form });
-        if (!up.ok) throw new Error(`the video server did not take a picture (${up.status})`);
-        const saved = (await up.json()) as { name: string; subfolder?: string };
-        pictures.push(saved.subfolder ? `${saved.subfolder}/${saved.name}` : saved.name);
+        pictures.push(await comfyUpload(base, go, got.bytes, got.mime, got.mime.split('/')[1]!));
       }
       const seed = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
-      const res = await go(base + '/prompt', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ prompt: graphFor(ask, pictures, { ...settings, seed }), client_id: 'video-service' }),
-      });
-      const body = (await res.json().catch(() => ({}))) as { prompt_id?: string; error?: { message?: string }; node_errors?: unknown };
-      if (!res.ok || !body.prompt_id) throw new Error(`the video server turned the job down: ${body.error?.message ?? res.status} ${JSON.stringify(body.node_errors ?? {}).slice(0, 400)}`);
-      return body.prompt_id;
+      return comfyQueue(base, go, graphFor(ask, pictures, { ...settings, seed }));
     },
 
-    async poll(ticket): Promise<Progress> {
-      const res = await go(`${base}/history/${encodeURIComponent(ticket)}`);
-      if (!res.ok) return { state: 'running' };
-      const entry = ((await res.json()) as Record<string, { status?: { status_str?: string; completed?: boolean; messages?: [string, { exception_message?: string }][] }; outputs?: Record<string, Record<string, { filename: string; subfolder: string; type: string }[]>> }>)[ticket];
-      if (!entry) {
-        // Not in the history yet: either it waits or runs, or the server lost it (a restart empties the queue).
-        const queue = await go(base + '/queue');
-        if (!queue.ok) return { state: 'running' };
-        const q = (await queue.json()) as { queue_running: unknown[][]; queue_pending: unknown[][] };
-        const known = [...q.queue_running, ...q.queue_pending].some((row) => row[1] === ticket);
-        return known ? { state: 'running' } : { state: 'failed', error: 'lost' };
-      }
-      if (entry.status?.status_str === 'error') {
-        const why = entry.status.messages?.find((m) => m[0] === 'execution_error')?.[1]?.exception_message ?? 'the video server reported an error';
-        return { state: 'failed', error: why.slice(0, 300) };
-      }
-      const made = Object.values(entry.outputs ?? {}).flatMap((o) => Object.values(o).flat()).find((f) => f && typeof f.filename === 'string' && /\.(mp4|webm)$/i.test(f.filename));
-      if (!made) return entry.status?.completed ? { state: 'failed', error: 'the video server finished without a clip' } : { state: 'running' };
-      const clip = await go(`${base}/view?filename=${encodeURIComponent(made.filename)}&subfolder=${encodeURIComponent(made.subfolder)}&type=${encodeURIComponent(made.type)}`);
-      if (!clip.ok) return { state: 'failed', error: `the clip could not be fetched (${clip.status})` };
-      const bytes = new Uint8Array(await clip.arrayBuffer());
-      return { state: 'done', made: { file: { mime: made.filename.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4', encoding: 'base64', body: toBase64(bytes) } } };
-    },
+    poll: (ticket) => comfyPoll(base, go, ticket),
   };
 }

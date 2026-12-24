@@ -1148,3 +1148,41 @@ test('a finished film is offered, shown by the people who run the service, and a
   await s.call('POST', `/api/projects/${id}/publish`, { remove: true });
   assert.deepEqual((await anyone.call('GET', '/api/works')).data.works, []);
 });
+
+test('the final cut on the video server: clips in order, a fade unpacks only its own clip, music goes under', async () => {
+  const { composeGraph, comfyCompose } = await import('./comfy-compose.ts');
+  const plain = composeGraph([{ name: 'a.mp4' }, { name: 'b.mp4' }], null, 10);
+  assert.deepEqual(plain.join!.inputs, { 'videos.video0': ['in0', 0], 'videos.video1': ['in1', 0], codec: 'h264' });
+  assert.deepEqual(plain.save!.inputs.video, ['join', 0]);
+  assert.equal(Object.keys(plain).length, 4);
+
+  const rich = composeGraph([{ name: 'a.mp4' }, { name: 'b.mp4', fade: true }], 'm.mp3', 10);
+  assert.deepEqual(rich.join!.inputs['videos.video1'], ['v1', 0]);
+  assert.equal(rich.p0, undefined);
+  assert.equal(rich.d1_0!.inputs.blend_factor, 0.95);
+  assert.equal(rich.d1_9!.inputs.blend_factor, 0.05);
+  assert.deepEqual(rich.film!.inputs.complete_audio, ['mix', 0]);
+  assert.deepEqual(rich.save!.inputs.video, ['film', 0]);
+
+  // A pretend video server: takes uploads, queues, and lists a read file before the film it saved.
+  const calls: string[] = [];
+  const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    calls.push(u.replace('http://c', ''));
+    if (u.endsWith('/upload/image')) return Response.json({ name: `up${calls.length}.mp4` });
+    if (u.endsWith('/prompt')) { assert.ok(String(init?.body).includes('ConcatenateVideo')); return Response.json({ prompt_id: 't1' }); }
+    if (u.includes('/history/')) return Response.json({ t1: { status: { status_str: 'success', completed: true }, outputs: {
+      in0: { images: [{ filename: 'up1.mp4', subfolder: '', type: 'input' }] },
+      save: { images: [{ filename: 'film.mp4', subfolder: 'video', type: 'output', metadata: { duration: 9.5 } }] },
+    } } });
+    if (u.includes('/view?')) { assert.ok(u.includes('filename=film.mp4')); return new Response(new Uint8Array([1, 2, 3])); }
+    return new Response('', { status: 404 });
+  }) as typeof fetch;
+  const cut = comfyCompose({ url: 'http://c', fetcher, load: async (f) => (f === 'none' ? null : { mime: 'video/mp4', bytes: new Uint8Array([9]) }) });
+  const ask = { prompt: '', refs: [], input: { cuts: [{ shot: 'k1', seconds: 5, file: 'x' }, { shot: 'k2', seconds: 5, file: 'y', fade: true }], music: null } } as never;
+  const ticket = await cut.submit(ask);
+  const done = await cut.poll(ticket);
+  assert.equal(done.state, 'done');
+  if (done.state === 'done') assert.deepEqual(done.made.data, { seconds: 9.5, shots: 2, music: false });
+  await assert.rejects(cut.submit({ prompt: '', refs: [], input: { cuts: [{ shot: 'k1', seconds: 5, file: 'none' }], music: null } } as never), /no clip/);
+});
