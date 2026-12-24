@@ -852,7 +852,8 @@ export async function view(env: Env, user: string, projectId: string) {
   const script = await scriptOf(env, projectId);
   const advice = script ? review(script, project.seconds) : [];
   const auto = { on: !!(await env.db.get('select 1 from video_pilot where project_id = ?', projectId)), cost: await pilotCost(env, project, nodes), left: (await pilotNodes(env, nodes)).filter((n) => n.status !== 'confirmed').length };
-  const work = (await env.db.get<{ state: string }>('select state from video_works where project_id = ?', projectId))?.state ?? null;
+  // Whether the people who run the service show this film on the public pages.
+  const work = (await env.db.get<{ state: string }>('select state from video_works where project_id = ?', projectId))?.state === 'shown' ? 'shown' : null;
   return { work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
 }
 

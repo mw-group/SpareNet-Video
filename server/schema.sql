@@ -181,8 +181,8 @@ create table if not exists video_pilot (
   project_id text primary key references video_projects(id)
 );
 
--- Finished films their makers offered to be shown to everyone. Only the ones the people who run the
--- service set to 'shown' appear on the public pages.
+-- Finished films the people who run the service chose to show on the public pages (state 'shown').
+-- Makers cannot put a film there themselves.
 create table if not exists video_works (
   project_id text primary key references video_projects(id),
   state text not null,

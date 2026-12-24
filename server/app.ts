@@ -4,7 +4,7 @@
 
 import type { Db } from './db.ts';
 import { admin, levelOf, sees } from './admin.ts';
-import { blueprint, publish, works } from './works.ts';
+import { blueprint, works } from './works.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
 import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
@@ -262,9 +262,6 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/auto$/))) {
     return json(await autopilot(deps, user.id, m[1], (await body()).stop === true));
-  }
-  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/publish$/))) {
-    return json(await publish(db, user.id, m[1], (await body()).remove === true, now.toISOString()));
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/copy$/))) {
     return json(await copyProject(deps, user.id, m[1], await body()));

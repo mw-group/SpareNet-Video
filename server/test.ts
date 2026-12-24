@@ -1105,30 +1105,37 @@ test('a project is copied whole or with its setting only, at no charge, and the 
   assert.equal((await s.call('POST', '/api/projects/00000000-0000-0000-0000-000000000000/copy', {})).status, 404);
 });
 
-test('a finished film is offered, shown by the people who run the service, and another maker starts the same kind from it', async () => {
+test('a finished film is put on the public pages by the people who run the service only, and another maker starts the same kind from it', async () => {
   const s = setup({}, { admins: ['boss@dev.local'] });
   await s.signIn('a@dev.local', 5000);
   const open = (await s.call('POST', '/api/projects', { idea: 'a dog learns to swim\n\nStorytelling: End quietly.', seconds: 20 })).data.id;
-  assert.equal((await s.call('POST', `/api/projects/${open}/publish`, {})).data.error, 'no_film');
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  // Nothing finished: nothing to choose from, and an unfinished project cannot be shown.
+  assert.deepEqual((await boss.call('GET', '/api/admin/works')).data.works, []);
+  assert.equal((await boss.call('POST', '/api/admin/works/' + open, { state: 'shown' })).data.error, 'no_film');
+
   const id = await drive(s, 'final', open);
   assert.equal((await s.call('GET', '/api/projects/' + id)).data.work, null);
-  assert.equal((await s.call('POST', `/api/projects/${id}/publish`, {})).data.state, 'pending');
-  assert.equal((await s.call('GET', '/api/projects/' + id)).data.work, 'pending');
+  // The maker has no way to show it.
+  assert.equal((await s.call('POST', `/api/projects/${id}/publish`, {})).status, 404);
   assert.deepEqual((await s.call('GET', '/api/works')).data.works, []);
   assert.equal((await s.call('GET', '/api/admin/works')).status, 404);
 
-  // Not shown yet: nobody else can build on it.
+  // Not shown: nobody else can build on it.
   const other = setup();
   Object.assign(other.deps, s.deps);
   await other.call('POST', '/api/session', { email: 'b@dev.local' });
   assert.equal((await other.call('POST', '/api/projects', { idea: 'a bird builds a nest', seconds: 20, like: id })).status, 404);
 
-  const boss = setup();
-  Object.assign(boss.deps, s.deps);
-  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
-  const waiting = (await boss.call('GET', '/api/admin/works')).data.works;
-  assert.deepEqual(waiting.map((w: any) => [w.id, w.state, w.by]), [[id, 'pending', 'a@dev.local']]);
+  // Every finished film is there to choose from, whoever made it.
+  const all = (await boss.call('GET', '/api/admin/works')).data.works;
+  assert.deepEqual(all.map((w: any) => [w.id, w.state, w.by]), [[id, 'none', 'a@dev.local']]);
+  assert.equal((await boss.call('POST', '/api/admin/works/' + id, { state: 'pending' })).data.error, 'bad_request');
   await boss.call('POST', '/api/admin/works/' + id, { state: 'shown' });
+  assert.equal((await boss.call('GET', '/api/admin/works')).data.works[0].state, 'shown');
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.work, 'shown');
 
   // Anyone, signed in or not, sees it: the idea as typed, the film, no notes.
   const anyone = setup();
@@ -1145,8 +1152,9 @@ test('a finished film is offered, shown by the people who run the service, and a
   assert.ok(!idea.includes('dog'));
   assert.equal((await other.call('GET', '/api/projects/' + mine)).data.project.title, 'a bird builds a nest');
 
-  await s.call('POST', `/api/projects/${id}/publish`, { remove: true });
+  await boss.call('POST', '/api/admin/works/' + id, { state: 'none' });
   assert.deepEqual((await anyone.call('GET', '/api/works')).data.works, []);
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.work, null);
 });
 
 test('the final cut on the video server: clips in order, a fade unpacks only its own clip, music goes under', async () => {

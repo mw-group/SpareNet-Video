@@ -147,7 +147,7 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
   }
 
   if (get && path === 'works') return { works: await works(db, true) };
-  if (post && (m = path.match(/^works\/([0-9a-f-]{36})$/))) { await setWorkState(db, m[1], body.state); return { ok: true }; }
+  if (post && (m = path.match(/^works\/([0-9a-f-]{36})$/))) { await setWorkState(db, m[1], body.state, now.toISOString()); return { ok: true }; }
 
   if (get && path === 'users') {
     return { users: await db.all(`select u.id, u.email, u.name, u.created_at,
