@@ -50,7 +50,6 @@ const TEXTS = {
   'new.styleTitle': { ja: 'スタイル', zh: '风格', en: 'Style' },
   'new.about': { ja: '全体で約 {n} クレジット', zh: '整支约 {n} 点', en: 'About {n} credits in all' },
   'list.done': { ja: '完成', zh: '已完成', en: 'Finished' },
-  'list.play': { ja: '再生', zh: '播放', en: 'Play' },
   'list.continue': { ja: '続ける', zh: '继续', en: 'Continue' },
 
   'step.script': { ja: '脚本', zh: '脚本', en: 'Script' },

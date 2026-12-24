@@ -1,6 +1,6 @@
 // The start page: the box that starts a new film, and the user's projects as a wall of cover cards.
 
-import { ArrowRight, Check, Clapperboard, Play, Search, Sparkles, Copy } from 'lucide-react';
+import { ArrowRight, Check, Clapperboard, Search, Sparkles, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, type Config, type ProjectLine } from '../api';
 import { useT, type Key, type Lang } from '../i18n';
@@ -287,9 +287,11 @@ function ProjectCard({ p }: { p: ProjectLine }) {
         <span className={cx('absolute top-2 left-2 inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium backdrop-blur', done ? 'bg-ok/25 text-ok' : 'bg-black/55 text-white')}>
           {done ? <><Check size={12} aria-hidden />{t('list.done')}</> : t(('step.' + (p.step ?? 'script')) as Key)}
         </span>
-        <span className="absolute right-2 bottom-2 inline-flex h-7 items-center gap-1 rounded-full bg-black/60 px-3 text-xs font-medium text-white opacity-0 backdrop-blur transition group-hover:opacity-100">
-          {done ? <><Play size={12} aria-hidden />{t('list.play')}</> : <>{t('list.continue')}<ArrowRight size={12} aria-hidden /></>}
-        </span>
+        {!done && (
+          <span className="absolute right-2 bottom-2 inline-flex h-7 items-center gap-1 rounded-full bg-black/60 px-3 text-xs font-medium text-white opacity-0 backdrop-blur transition group-hover:opacity-100">
+            {t('list.continue')}<ArrowRight size={12} aria-hidden />
+          </span>
+        )}
         <div className="absolute inset-x-0 bottom-0 h-1 bg-black/40"><div className={cx('h-full', done ? 'bg-ok' : 'bg-pri')} style={{ width: part + '%' }} /></div>
       </div>
       <div className="px-4 py-3">
