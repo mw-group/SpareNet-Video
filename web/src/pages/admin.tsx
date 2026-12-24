@@ -7,6 +7,7 @@ import { useT, type Key, type T } from '../i18n';
 import { errorText } from '../main';
 import { Link, match, useLocationKey, usePath } from '../router';
 import { Button, Pill, cx, inputClass, type Tone } from '../ui';
+import { Dashboard } from './dashboard';
 import { Picture, ScriptText, TONE } from './project';
 
 const TABS = ['overview', 'users', 'work', 'works', 'settings', 'spend', 'admins', 'log'] as const;
@@ -53,32 +54,6 @@ interface SpendNow { limit: number; spent: number }
 function SpendLine({ spend, t }: { spend: SpendNow | null; t: T }) {
   if (!spend) return <>{t('admin.noSpend')}</>;
   return <>{t('admin.limit', { limit: usd(spend.limit), left: usd(Math.max(0, spend.limit - spend.spent)) })}</>;
-}
-
-function Overview() {
-  const { t } = useT();
-  const { data, error } = useLoad<{ users: number; projects: number; day: { made: Record<string, number>; failed: number; projects: number }; open: { queued: number; running: number }; credits: { given: number; used: number; held: number }; spend: SpendNow | null }>('overview');
-  if (!data) return <p className="text-sm text-err">{error}</p>;
-  return (
-    <>
-      <H>{t('admin.day')}</H>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
-        <Tile label={t('admin.newProjects')} value={data.day.projects} />
-        {(['text', 'image', 'video', 'sound', 'compose'] as const).map((c) => <Tile key={c} label={t(('admin.made.' + c) as Key)} value={data.day.made[c] ?? 0} />)}
-        <Tile label={t('admin.failed')} value={<span className={data.day.failed ? 'text-err' : ''}>{data.day.failed}</span>} />
-        <Tile label={t('admin.queued')} value={data.open.queued} />
-        <Tile label={t('admin.running')} value={data.open.running} />
-      </div>
-      <H>{t('admin.total')}</H>
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
-        <Tile label={t('admin.nUsers')} value={data.users} />
-        <Tile label={t('admin.nProjects')} value={data.projects} />
-        <Tile label={t('admin.given')} value={money(data.credits.given)} />
-        <Tile label={t('admin.used')} value={money(data.credits.used)} sub={`${t('admin.held')} ${money(data.credits.held)}`} />
-        <Tile label={t('admin.spent')} value={data.spend ? usd(data.spend.spent) : '0'} sub={<SpendLine spend={data.spend} t={t} />} />
-      </div>
-    </>
-  );
 }
 
 interface UserLine { id: string; email: string; name: string; created_at: string; projects: number; balance: number; held: number }
@@ -369,7 +344,7 @@ export function AdminPage({ level, sees }: { level: 'super' | 'ops' | 'finance';
       <div className="mx-auto max-w-6xl px-6 py-6">
         {user ? <User id={user.id} pays={level !== 'ops'} /> : project && can('projects') ? <Project id={project.id} /> : (
           <div key={tab} className="fade-in">
-            {tab === 'overview' && <Overview />}
+            {tab === 'overview' && <Dashboard />}
             {tab === 'users' && <Users />}
             {tab === 'work' && can('jobs', 'projects') && <Work />}
             {tab === 'works' && can('works') && <Works />}
