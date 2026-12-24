@@ -8,6 +8,7 @@
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
   // Reached by its own domain only: no workers.dev address and no preview addresses.
+  "routes": [{ "pattern": "video.sparenets.com", "custom_domain": true }],
   "workers_dev": false,
   "preview_urls": false,
   "assets": {
