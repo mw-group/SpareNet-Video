@@ -219,7 +219,7 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
       {node.error && <p className="shrink-0 text-xs text-err">{node.error.slice(0, 140)}</p>}
       <div className="mt-auto shrink-0 space-y-1.5">
         {v?.note && <div className="line-clamp-2 text-xs text-warn">{t('msg.note', { note: v.note })}</div>}
-        {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: v.cost })} · {v.model}</div>}
+        {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: v.cost })}</div>}
         {node.own && <div className="truncate text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</div>}
         {!busy && node.status !== 'waiting' && (
           <div className="nodrag flex flex-wrap gap-1.5">
