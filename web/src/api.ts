@@ -35,7 +35,7 @@ export function money(micro: number): string {
 export const DOLLAR = 1_000_000;
 
 export interface Balance { balance: number; held: number; free: number }
-export interface Me { user: { id: string; email: string; name: string } | null; balance: Balance | null; admin?: boolean; pay?: boolean }
+export interface Me { user: { id: string; email: string; name: string; avatar?: string | null } | null; balance: Balance | null; admin?: boolean; pay?: boolean }
 export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean; retake?: boolean }
 /** Something the check of the script points out; `fix` is the one change that would settle it. */
 export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }

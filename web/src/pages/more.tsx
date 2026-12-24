@@ -2,7 +2,7 @@
 
 import { ArrowRight, Download, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { DOLLAR, api, money, type Balance } from '../api';
+import { api, money, type Balance } from '../api';
 import { useT, type Key } from '../i18n';
 import { Link, navigate } from '../router';
 import { STYLES } from '../styles';
@@ -149,7 +149,7 @@ const TOPUPS = [5, 10, 20, 50];
 const TOPUP_MIN = 5;
 const TOPUP_MAX = 500;
 
-export function CreditsPage({ devLogin, pay, reload }: { devLogin: boolean; pay: boolean; reload: () => void }) {
+export function CreditsPage({ pay, reload }: { pay: boolean; reload: () => void }) {
   const { t, has } = useT();
   const [data, setData] = useState<Credits | null>(null);
   const [buying, setBuying] = useState(false);
@@ -182,7 +182,6 @@ export function CreditsPage({ devLogin, pay, reload }: { devLogin: boolean; pay:
   const top = data ? Math.max(1, ...data.projects.map((p) => p.spent)) : 1;
   return (
     <Page title={t('nav.credits')} side={<>
-      {devLogin && <Button onClick={() => void api('/dev/topup', { amount: 10 * DOLLAR }).then(() => { load(); reload(); })}>{t('app.testCredits')}</Button>}
       <Button kind="primary" onClick={() => setBuying(true)}>{t('cr.buy')}</Button>
     </>}>
       {paid !== null && <p className={cx('mb-4 rounded-xl px-4 py-3 text-sm', paid ? 'bg-ok/10 text-ok' : 'bg-soft text-dim')}>{t(paid ? 'cr.paid' : 'cr.notPaid')}</p>}

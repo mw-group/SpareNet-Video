@@ -2,6 +2,7 @@
 
 import { ArrowRight, Check, Clapperboard, Search, Sparkles, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DEFAULTS } from '../account';
 import { api, money, type Config, type ProjectLine } from '../api';
 import { useT, type Key, type Lang } from '../i18n';
 import { errorText } from '../main';
@@ -45,8 +46,8 @@ export function ListPage({ config }: { config: Config }) {
   const [style, setStyle] = useState('');
   const [group, setGroup] = useState<StyleGroup>(STYLES.find((s) => s.id === from?.style)?.group ?? 'anime');
   const chosen = STYLES.find((s) => s.id === picked);
-  const [seconds, setSeconds] = useState(from?.seconds ?? 30);
-  const [aspect, setAspect] = useState(from && config.aspects.includes(from.aspect) ? from.aspect : config.aspects[0]);
+  const [seconds, setSeconds] = useState(from?.seconds ?? (DEFAULTS.seconds || 30));
+  const [aspect, setAspect] = useState(from && config.aspects.includes(from.aspect) ? from.aspect : config.aspects.includes(DEFAULTS.aspect) ? DEFAULTS.aspect : config.aspects[0]);
   const [credits, setCredits] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

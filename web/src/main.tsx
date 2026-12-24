@@ -1,8 +1,9 @@
-import { BadgeCheck, Clapperboard, Coins, FolderOpen, Images, LayoutTemplate, LogOut, PanelLeftClose, PanelLeftOpen, Plus, ShieldCheck } from 'lucide-react';
+import { Clapperboard, Coins, FolderOpen, Images, LayoutTemplate, PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
-import { ApiError, DOLLAR, api, money, type Config, type Me } from './api';
+import { Account } from './account';
+import { ApiError, api, type Config, type Me } from './api';
 import { useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { Landing } from './pages/landing';
@@ -176,7 +177,7 @@ function App() {
           : path === '/library' ? <LibraryPage />
           : path === '/templates' ? <TemplatesPage />
           : path === '/techniques' ? <TechniquesPage />
-          : path === '/credits' ? <CreditsPage devLogin={config.devLogin} pay={!!me.pay} reload={load} />
+          : path === '/credits' ? <CreditsPage pay={!!me.pay} reload={load} />
           : <ListPage key={place} config={config} />}
         </div>
       </main>
@@ -210,20 +211,7 @@ function Side({ me, config, path, reload }: { me: Me; config: Config; path: stri
       {item('/techniques', <Clapperboard size={17} />, t('nav.techniques'), path === '/techniques')}
       {item('/credits', <Coins size={17} />, t('nav.credits'), path === '/credits')}
       <div className="flex-1" />
-      {me.balance && (small
-        ? <div title={`${t('app.credits')} ${money(me.balance.free)}`} className="flex w-10 flex-col items-center text-[10px] leading-tight text-dim"><BadgeCheck size={15} className="text-pri" /><span className="font-semibold text-ink">{me.balance.free >= 10000 ? Math.floor(me.balance.free / 1000) + 'k' : me.balance.free}</span></div>
-        : (
-          <div className="rounded-xl bg-soft/60 px-3 py-2 text-sm">
-            <div className="text-xs text-dim">{t('app.credits')}</div>
-            <div className="text-lg font-semibold">{money(me.balance.free)}</div>
-            {me.balance.held > 0 && <div className="text-xs text-mute">{t('app.held', { n: money(me.balance.held) })}</div>}
-            {config.devLogin && <Button size="sm" className="mt-2 w-full" onClick={() => void api('/dev/topup', { amount: 10 * DOLLAR }).then(reload)}>{t('app.testCredits')}</Button>}
-          </div>
-        ))}
-      <div className={small ? 'flex h-10 items-center justify-center' : ''}><LangMenu up label={!small} /></div>
-      {me.admin && item('/admin', <ShieldCheck size={17} />, t('app.admin'), path.startsWith('/admin'))}
-      <button type="button" onClick={() => void api('/session', undefined, 'DELETE').then(reload)} title={small ? t('app.signOut') : undefined} aria-label={t('app.signOut')} className={cx(row, 'text-dim hover:bg-soft hover:text-ink')}><LogOut size={17} />{!small && <span className="min-w-0 flex-1 truncate text-left">{t('app.signOut')}</span>}</button>
-      {!small && <div className="truncate px-3 text-[11px] text-mute">{me.user?.email}</div>}
+      <Account me={me} config={config} small={small} reload={reload} />
     </nav>
   );
 }
