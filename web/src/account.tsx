@@ -3,8 +3,9 @@
 // in one window with two tabs. The name and the face are this service's own and are kept by the server;
 // the settings are kept on this device.
 
-import { Camera, Coins, LogOut, Settings, ShieldCheck, Trash2, UserRound } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Camera, Coins, LogOut, RefreshCw, RotateCcw, Settings, ShieldCheck, UserRound } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import Avatar, { genConfig, type AvatarFullConfig } from 'react-nice-avatar';
 import { api, money, type Config, type Me } from './api';
 import { LANGS, setLang, useT } from './i18n';
 import { LangMenu } from './lang-menu';
@@ -20,11 +21,15 @@ export const DEFAULTS = {
   get seconds() { const n = Number(localStorage.getItem('video.seconds')); return [10, 15, 30, 60].includes(n) ? n : 0; },
 };
 
-export function Face({ user, size = 32 }: { user: User; size?: number }) {
-  const letter = (user.name || user.email).trim().charAt(0).toUpperCase();
+/**
+ * A person's face: the picture they uploaded, else the drawn face they chose, else a drawn face made from
+ * their e-mail, which is the same every time. Drawn faces are made in the page from a few choices.
+ */
+export function Face({ user, size = 32 }: { user: Pick<User, 'email' | 'avatar' | 'face'>; size?: number }) {
+  const drawn = useMemo(() => (user.face && Object.keys(user.face).length ? user.face as AvatarFullConfig : genConfig(user.email || '?')), [user.face, user.email]);
   return user.avatar
     ? <img src={user.avatar} alt="" style={{ width: size, height: size }} className="shrink-0 rounded-full bg-soft object-cover" />
-    : <span aria-hidden style={{ width: size, height: size, fontSize: size * 0.42 }} className="inline-flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-sky-400 via-indigo-500 to-purple-500 font-semibold text-white">{letter}</span>;
+    : <Avatar aria-hidden className="shrink-0" style={{ width: size, height: size }} {...drawn} />;
 }
 
 export function Account({ me, config, small, reload }: { me: Me; config: Config; small: boolean; reload: () => void }) {
@@ -98,6 +103,7 @@ function AccountWindow({ user, config, tab, setTab, close, reload }: { user: Use
   const [aspect, setAspect] = useState(DEFAULTS.aspect || config.aspects[0]!);
   const [seconds, setSeconds] = useState(DEFAULTS.seconds || 30);
   const pick = useRef<HTMLInputElement>(null);
+  const [faces, setFaces] = useState(() => Array.from({ length: 12 }, () => genConfig()));
   const send = async (body: unknown) => {
     setBusy(true); setProblem(''); setSaved(false);
     try { await api('/profile', body); setSaved(true); reload(); } catch { setProblem(t('acct.failed')); }
@@ -136,8 +142,19 @@ function AccountWindow({ user, config, tab, setTab, close, reload }: { user: Use
                 <div className="flex flex-wrap gap-2">
                   <input ref={pick} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={(e) => { void face(e.target.files?.[0]); e.target.value = ''; }} />
                   <Button size="sm" disabled={busy} onClick={() => pick.current?.click()}><Camera size={14} />{t('acct.newFace')}</Button>
-                  {user.avatar && <Button size="sm" kind="ghost" disabled={busy} onClick={() => void send({ avatar: null })}><Trash2 size={14} />{t('acct.noFace')}</Button>}
+                  {(user.avatar || user.face) && <Button size="sm" kind="ghost" disabled={busy} onClick={() => void send({ avatar: null })}><RotateCcw size={14} />{t('acct.noFace')}</Button>}
                 </div>
+              </div>
+              <div className="mt-5 flex items-center justify-between text-xs text-dim">
+                <span>{t('acct.faces')}</span>
+                <button type="button" onClick={() => setFaces(Array.from({ length: 12 }, () => genConfig()))} className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 hover:bg-soft hover:text-ink"><RefreshCw size={13} />{t('acct.moreFaces')}</button>
+              </div>
+              <div className="mt-2 grid grid-cols-6 gap-2">
+                {faces.map((f, i) => (
+                  <button key={i} type="button" disabled={busy} aria-label={t('acct.face', { n: i + 1 })} onClick={() => void send({ face: f })} className="flex aspect-square items-center justify-center rounded-xl hover:bg-soft focus-visible:bg-soft">
+                    <Avatar aria-hidden style={{ width: 48, height: 48 }} {...f} />
+                  </button>
+                ))}
               </div>
               <label className="mt-5 block text-xs text-dim">{t('acct.name')}
                 <input className={cx(inputClass, 'mt-1')} value={name} maxLength={40} onChange={(e) => { setName(e.target.value); setSaved(false); }} />
