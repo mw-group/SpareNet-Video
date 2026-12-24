@@ -1,4 +1,4 @@
-import { Clapperboard, Coins, GraduationCap, SlidersHorizontal, UsersRound, Zap } from 'lucide-react';
+import { Clapperboard, GraduationCap, SlidersHorizontal, UsersRound, Zap } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { useT, type Lang } from '../i18n';
 import { STYLES } from '../styles';
@@ -17,7 +17,6 @@ const TEXT = {
   navWhy: w('特長', '特点', 'Why'),
   navStyles: w('スタイル', '风格', 'Styles'),
   navWorks: w('作品', '作品', 'Films'),
-  navCredits: w('クレジット', '点数', 'Credits'),
   signIn: w('ログイン', '登录', 'Sign in'),
   start: w('つくりはじめる', '开始制作', 'Start making'),
   workspace: w('ワークスペースへ', '进入工作台', 'Open workspace'),
@@ -41,14 +40,6 @@ const TEXT = {
   when: w('使いどき：', '什么时候用：', 'When: '),
   worksTitle: w('このサービスで作った動画', '用它做出来的视频', 'Films made here'),
   worksLead: w('どれも、ひとことのアイデアから作られています。「同じように作る」を押すと、その作品の作り方（スタイル、長さ、見せ方、カット割り）で自分の動画を作れます。', '每一部都是从一句话开始的。点“做同款”，就能用这部作品的做法（风格、时长、讲故事的手法、镜头拍法）来做你自己的视频。', 'Each one began as a single sentence. "Make the same kind" starts your own film with the way that one was made: look, length, way of telling and shot plan.'),
-  creditsTitle: w('クレジットについて', '关于点数', 'About credits'),
-  creditsLead: w('動画づくりにはクレジットを使います。作る前に必要なクレジットが分かり、失敗した生成では減りません。', '制作视频要用点数。开始前就能看到需要多少，生成失败不扣点。', 'Making a film uses credits. You see what a step needs before it starts, and a failed generation takes none.'),
-  credits1: w('作る前に見積もり', '先看预计点数', 'An estimate first'),
-  credits1d: w('長さを決めた時点で、全体のおおよそのクレジットが出ます。', '定好时长，就能看到整部片子大约要多少点数。', 'Set the length and see about what the whole film costs.'),
-  credits2: w('直したい所だけ作り直し', '只重做想改的地方', 'Remake only what you change'),
-  credits2d: w('1 枚の絵、1 カットだけを作り直せます。変えていない所では減りません。', '可以只重做一张图、一个镜头。没改的地方不用点数。', 'One picture or one shot can be made again. What you leave alone takes none.'),
-  credits3: w('履歴がすべて見える', '每一笔都看得到', 'Every charge is listed'),
-  credits3d: w('いつ、どのプロジェクトの何に使ったかを一覧できます。', '什么时候、哪个项目、用在了什么上，都有明细。', 'When, in which project and for what: it is all in the list.'),
   endTitle: w('最初の 1 本を作ってみませんか', '来做你的第一部吧', 'Make your first film'),
   endLead: w('アイデアをひとこと書くだけで始められます。', '写下一句想法就能开始。', 'One sentence is enough to begin.'),
   foot: w('メールアドレス、Google、LINE で登録できます。', '可以用邮箱、Google 或 LINE 注册。', 'Sign up with e-mail, Google or LINE.'),
@@ -113,7 +104,7 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
         <div className="mx-auto flex h-14 max-w-[1536px] items-center gap-5 px-5">
           <span className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{name}</span>
           <nav className="ml-4 hidden items-center gap-5 text-sm text-dim md:flex">
-            {([['works', TEXT.navWorks], ['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles], ['credits', TEXT.navCredits]] as const).map(([id, x]) => (
+            {([['works', TEXT.navWorks], ['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles]] as const).map(([id, x]) => (
               <button key={id} type="button" onClick={go(id)} className="hover:text-ink">{s(x)}</button>
             ))}
           </nav>
@@ -235,22 +226,6 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
                   <p className="mt-1 text-sm leading-snug text-dim">{k.does[lang]}</p>
                   <p className="mt-1.5 text-xs leading-snug text-mute">{s(TEXT.when)}{k.when[lang]}</p>
                 </div>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
-
-      <section id="credits" className="scroll-mt-16 border-y border-line bg-panel">
-        <div className="mx-auto max-w-[1536px] px-5 py-16">
-          <h2 className={title}>{s(TEXT.creditsTitle)}</h2>
-          <p className={lead}>{s(TEXT.creditsLead)}</p>
-          <ul className="mt-10 grid gap-4 md:grid-cols-3">
-            {([[TEXT.credits1, TEXT.credits1d], [TEXT.credits2, TEXT.credits2d], [TEXT.credits3, TEXT.credits3d]] as const).map(([a, b], i) => (
-              <li key={i} className="rounded-2xl border border-line bg-card p-5">
-                <Coins size={18} className="text-pri" />
-                <div className="mt-3 font-medium">{s(a)}</div>
-                <p className="mt-1.5 text-sm leading-relaxed text-dim">{s(b)}</p>
               </li>
             ))}
           </ul>
