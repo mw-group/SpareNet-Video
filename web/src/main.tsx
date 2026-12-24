@@ -91,10 +91,10 @@ function App() {
     </div>
   );
   // The page for visitors can be looked at while signed in too, at its own address.
-  if (path === '/welcome') return <Landing name={t('app.name')} langs={langs} />;
+  if (path === '/welcome') return <Landing name={t('app.name')} langs={langs} enter={() => navigate(me.user ? '/' : '/signin')} />;
   if (!me.user) {
     // A visitor gets the page that explains the service; signing in is one click away from anywhere on it.
-    if (path !== '/signin') return <Landing name={t('app.name')} langs={langs} />;
+    if (path !== '/signin') return <Landing name={t('app.name')} langs={langs} enter={() => navigate('/signin')} />;
     return (
       <div className="flex h-full flex-col">
         <header className="flex h-14 shrink-0 items-center gap-4 px-4"><Link to="/" className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}</Link><div className="flex-1" />{langs}</header>

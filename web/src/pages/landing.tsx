@@ -1,10 +1,10 @@
-import { ArrowRight, Clapperboard, Coins, GraduationCap, Play, SlidersHorizontal, UsersRound, Zap } from 'lucide-react';
-import { useRef, useState, type ReactNode } from 'react';
+import { Clapperboard, Coins, GraduationCap, SlidersHorizontal, UsersRound, Zap } from 'lucide-react';
+import { type ReactNode } from 'react';
 import { useT, type Lang } from '../i18n';
-import { Link } from '../router';
 import { STYLES } from '../styles';
 import { FILM_TECHNIQUES, SHOT_TECHNIQUES } from '../techniques';
 import { cx } from '../ui';
+import { Film, PromptBox, WorkCard, keep, useWorks } from './works';
 
 // The page a visitor sees before signing in: what the service is, how it works, and a way in.
 // Its sentences live here, not in the app's text table, because nothing else uses them.
@@ -26,6 +26,7 @@ const TEXT = {
   lead: w('ひとことのアイデアから、脚本・キャラクター・絵コンテ・動画・完成まで。プロの演出テクニックを選びながら、一歩ずつ案内します。',
     '从一句话的想法出发，脚本、角色、分镜、视频到成片。边选专业的导演手法，边一步一步带你做完。',
     'From a one-line idea to script, characters, storyboard, clips and a finished film. Pick from professional techniques as you are guided step by step.'),
+  oneLine: w('ひとこと書くだけ。あとは一歩ずつ案内します。', '写一句话就行，后面一步一步带你做。', 'One sentence is enough. You are guided from there.'),
   see: w('つくり方を見る', '看看怎么做', 'See how it works'),
   heroNote: w('この動画は、ひとことの入力から全自動で作られました（約 2 分）。', '这段视频由一句话全自动生成（约 2 分钟）。', 'This film was made hands-off from one sentence, in about two minutes.'),
   heroIdea: w('小さなペンギンが、はじめて海にとびこむ', '小企鹅第一次跳进大海', 'A little penguin dives into the sea for the first time'),
@@ -38,7 +39,7 @@ const TEXT = {
   techLead: w('「どんな効果があるか」「いつ使うか」が分かるカードが {n} 枚。選ぶだけで作品に反映されます。', '{n} 张卡片，讲清楚“有什么效果”“什么时候用”。选了就用到作品里。', '{n} cards that say what each technique does and when to use it. Choosing one puts it into your film.'),
   when: w('使いどき：', '什么时候用：', 'When: '),
   worksTitle: w('このサービスで作った動画', '用它做出来的视频', 'Films made here'),
-  worksLead: w('どれも、ひとことのアイデアから作られています。', '每一部都是从一句话开始的。', 'Each one began as a single sentence.'),
+  worksLead: w('どれも、ひとことのアイデアから作られています。「同じように作る」を押すと、その作品の作り方（スタイル、長さ、見せ方、カット割り）で自分の動画を作れます。', '每一部都是从一句话开始的。点“做同款”，就能用这部作品的做法（风格、时长、讲故事的手法、镜头拍法）来做你自己的视频。', 'Each one began as a single sentence. "Make the same kind" starts your own film with the way that one was made: look, length, way of telling and shot plan.'),
   creditsTitle: w('使った分だけのクレジット制', '按点数计费，用多少算多少', 'Credits: pay for what you make'),
   creditsLead: w('作る前に必要なクレジットが分かります。失敗した生成にはかかりません。', '开始制作前就能看到需要多少点数。生成失败不扣点。', 'You see what a step costs before it starts. A failed generation costs nothing.'),
   credits1: w('作る前に見積もり', '先看预计点数', 'An estimate first'),
@@ -86,24 +87,21 @@ const SHOW_FILM = ['bookend', 'rule_of_three'];
 
 const GRADIENT = 'bg-[linear-gradient(100deg,#38bdf8,#818cf8_55%,#c084fc)]';
 
-function Film({ film, poster, className, auto }: { film: string; poster: string; className?: string; auto?: boolean }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  const [on, setOn] = useState(!!auto);
-  return (
-    <div className={cx('group relative overflow-hidden bg-black', className)}
-      onMouseEnter={() => { if (!auto) { setOn(true); void ref.current?.play().catch(() => undefined); } }}
-      onMouseLeave={() => { if (!auto) { setOn(false); ref.current?.pause(); } }}>
-      <video ref={ref} src={film} poster={poster} muted loop playsInline autoPlay={auto} preload={auto ? 'auto' : 'none'} className="h-full w-full object-cover" />
-      {!on && <span className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur"><Play size={20} /></span></span>}
-    </div>
-  );
-}
+const EXAMPLES: W[] = [
+  TEXT.heroIdea,
+  w('雨の日がきらいなカエルが、はじめて傘をもらう', '讨厌下雨的小青蛙第一次收到一把伞', 'A frog who hates rain gets its first umbrella'),
+  w('深夜のコンビニで、ロボット店員が迷子の猫を助ける', '深夜便利店里，机器人店员帮助一只迷路的猫', 'A robot clerk helps a lost cat in a late-night shop'),
+];
 
-export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
+/** `enter` is how a visitor gets in: it opens the way to sign in (or, signed in already, the form for a new film). */
+export function Landing({ name, langs, enter }: { name: string; langs: ReactNode; enter: () => void }) {
   const { lang } = useT();
+  const works = useWorks();
+  const start = (idea: string) => { keep({ idea }); enter(); };
+  const same = (id: string) => { keep({ like: id }); enter(); };
+  const examples = EXAMPLES.map((x) => x[lang]);
   const s = (x: W, vars?: Record<string, string | number>) => (vars ? x[lang].replace(/\{(\w+)\}/g, (all, k: string) => (k in vars ? String(vars[k]) : all)) : x[lang]);
   const go = (id: string) => () => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const cta = cx('inline-flex h-11 items-center gap-2 rounded-full px-6 text-sm font-semibold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110', GRADIENT);
   const title = 'text-center text-2xl font-semibold tracking-tight sm:text-3xl';
   const lead = 'mx-auto mt-3 max-w-2xl text-center text-sm leading-relaxed text-dim sm:text-base';
   const styles = WALL.map((id) => STYLES.find((x) => x.id === id)).filter((x) => !!x);
@@ -120,8 +118,8 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
           </nav>
           <div className="flex-1" />
           <div className="hidden sm:block">{langs}</div>
-          <Link to="/signin" className="text-sm text-dim hover:text-ink">{s(TEXT.signIn)}</Link>
-          <Link to="/signin" className={cx('inline-flex h-9 items-center rounded-full px-4 text-sm font-semibold text-white hover:brightness-110', GRADIENT)}>{s(TEXT.start)}</Link>
+          <button type="button" onClick={enter} className="text-sm text-dim hover:text-ink">{s(TEXT.signIn)}</button>
+          <button type="button" onClick={enter} className={cx('inline-flex h-9 items-center rounded-full px-4 text-sm font-semibold text-white hover:brightness-110', GRADIENT)}>{s(TEXT.start)}</button>
         </div>
       </header>
 
@@ -135,10 +133,8 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
               {s(TEXT.h1a)}<br /><span className={cx('bg-clip-text text-transparent', GRADIENT)}>{s(TEXT.h1b)}</span>
             </h1>
             <p className="mt-5 max-w-xl text-base leading-relaxed text-dim 2xl:text-lg">{s(TEXT.lead)}</p>
-            <div className="mt-8 flex flex-wrap items-center gap-3">
-              <Link to="/signin" className={cta}>{s(TEXT.start)}<ArrowRight size={16} /></Link>
-              <button type="button" onClick={go('how')} className="inline-flex h-11 items-center rounded-full border border-line px-5 text-sm text-dim hover:border-dim hover:text-ink">{s(TEXT.see)}</button>
-            </div>
+            <PromptBox go={start} examples={examples} className="mt-8 max-w-xl" />
+            <p className="mt-4 text-xs text-mute">{s(TEXT.oneLine)} <button type="button" onClick={go('how')} className="underline decoration-line underline-offset-4 hover:text-ink">{s(TEXT.see)}</button></p>
           </div>
           <div>
             <div className="overflow-hidden rounded-2xl border border-line bg-card shadow-2xl shadow-black/50">
@@ -230,13 +226,15 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
       <section id="works" className="mx-auto max-w-[1536px] scroll-mt-16 px-5 py-16">
         <h2 className={title}>{s(TEXT.worksTitle)}</h2>
         <p className={lead}>{s(TEXT.worksLead)}</p>
-        <ul className="mt-10 grid gap-4 md:grid-cols-3">
-          {WORKS.map((k) => (
-            <li key={k.film} className="overflow-hidden rounded-2xl border border-line bg-card">
-              <Film film={k.film} poster={k.poster} className="aspect-video" />
-              <p className="px-4 py-3 text-sm text-dim">“{s(k.idea)}”</p>
-            </li>
-          ))}
+        <ul className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {works?.length
+            ? works.slice(0, 8).map((k) => <li key={k.id}><WorkCard work={k} same={same} /></li>)
+            : works && WORKS.map((k) => (
+              <li key={k.film} className="overflow-hidden rounded-2xl border border-line bg-card">
+                <Film film={k.film} poster={k.poster} className="aspect-video" />
+                <p className="px-4 py-3 text-sm text-dim">“{s(k.idea)}”</p>
+              </li>
+            ))}
         </ul>
       </section>
 
@@ -261,7 +259,7 @@ export function Landing({ name, langs }: { name: string; langs: ReactNode }) {
         <div className="relative mx-auto max-w-3xl px-5 py-20 text-center">
           <h2 className="text-3xl font-bold tracking-tight">{s(TEXT.endTitle)}</h2>
           <p className="mt-3 text-dim">{s(TEXT.endLead)}</p>
-          <Link to="/signin" className={cx(cta, 'mt-7')}>{s(TEXT.start)}<ArrowRight size={16} /></Link>
+          <PromptBox go={start} examples={[]} className="mx-auto mt-7 max-w-xl text-left" />
         </div>
       </section>
 

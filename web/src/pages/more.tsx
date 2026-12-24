@@ -8,6 +8,7 @@ import { Link, navigate } from '../router';
 import { STYLES } from '../styles';
 import { FILM_TECHNIQUES, SHOT_TECHNIQUES } from '../techniques';
 import { TEMPLATES } from '../templates';
+import { WorkCard, useWorks } from './works';
 import { Button, Modal, cx, inputClass } from '../ui';
 
 function Page({ title, count, children, side }: { title: string; count?: number; children: ReactNode; side?: ReactNode }) {
@@ -101,8 +102,19 @@ export function LibraryPage() {
 
 export function TemplatesPage() {
   const { t, lang } = useT();
+  const works = useWorks();
   return (
-    <Page title={t('nav.templates')} count={TEMPLATES.length}>
+    <Page title={t('nav.templates')} count={TEMPLATES.length + (works?.length ?? 0)}>
+      {!!works?.length && (
+        <>
+          <h2 className="mb-1 text-lg font-semibold">{t('work.title')}</h2>
+          <p className="mb-4 text-sm text-dim">{t('work.about')}</p>
+          <ul className="mb-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {works.map((k) => <li key={k.id}><WorkCard work={k} same={(id) => navigate('/?like=' + id)} /></li>)}
+          </ul>
+          <h2 className="mb-1 text-lg font-semibold">{t('tpl.ready')}</h2>
+        </>
+      )}
       <p className="-mt-3 mb-5 text-sm text-dim">{t('tpl.about')}</p>
       <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {TEMPLATES.map((p) => {

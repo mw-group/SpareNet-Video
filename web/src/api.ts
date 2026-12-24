@@ -30,6 +30,9 @@ export interface Me { user: { id: string; email: string; name: string } | null; 
 export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean; retake?: boolean }
 /** Something the check of the script points out; `fix` is the one change that would settle it. */
 export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }
+/** A finished film its maker chose to show. */
+export interface Work { id: string; title: string; idea: string; style: string; seconds: number; aspect: string; film: string; cover: string | null; shots: number; state: string; at: string; by?: string }
+
 export interface ProjectLine { id: string; title: string; aspect: string; seconds: number; created_at: string; nodes: number; confirmed: number;
   /** When something was last made in it, the step it is at (null = all confirmed), a picture to show and a clip to play. */
   changed_at: string; step: string | null; cover: string | null; film: string | null }
@@ -51,6 +54,8 @@ export interface ProjectView {
   /** Out-of-date nodes that could be made again in one go, what that costs, and how many of a running go are left. */
   refresh: { count: number; cost: number; running: number };
   auto: { on: boolean; cost: number; left: number };
+  /** Whether the film is offered to be shown to everyone: null, 'pending', 'shown' or 'hidden'. */
+  work: string | null;
 }
 
 /** Kinds of node that hold a picture and so can take one of the user's own. */

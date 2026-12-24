@@ -2,14 +2,14 @@
 // cost, and the prices. The server answers these calls only for an address on its admin list.
 
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { api, type ProjectView } from '../api';
+import { api, type ProjectView, type Work as ShownWork } from '../api';
 import { useT, type Key, type T } from '../i18n';
 import { errorText } from '../main';
 import { Link, match, usePath } from '../router';
 import { Button, Pill, cx, inputClass, type Tone } from '../ui';
 import { Picture, ScriptText, TONE } from './project';
 
-const TABS = ['overview', 'users', 'work', 'settings', 'spend'] as const;
+const TABS = ['overview', 'users', 'work', 'works', 'settings', 'spend'] as const;
 const usd = (micro: number) => (micro / 1_000_000).toFixed(micro < 10_000_000 ? 3 : 2);
 /** The name of a kind of node without the place for a title. */
 const bare = (name: string) => name.replace(/^[\s・·]+|[\s・·]+$/g, '');
@@ -82,6 +82,40 @@ function Overview() {
 }
 
 interface UserLine { id: string; email: string; name: string; created_at: string; projects: number; balance: number; held: number }
+/** Films offered by their makers: which of them everyone gets to see. */
+function Works() {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<{ works: ShownWork[] }>('works');
+  const [fault, setFault] = useState('');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const set = async (id: string, state: string) => { try { await api('/admin/works/' + id, { state }); setFault(''); } catch (e) { setFault(errorText(e, t, has)); } again(); };
+  const tone: Record<string, Tone> = { pending: 'warn', shown: 'ok', hidden: 'neutral' };
+  return (
+    <>
+      <p className="mb-4 text-sm text-dim">{t('admin.worksAbout')}</p>
+      {fault && <p className="mb-3 text-sm text-err">{fault}</p>}
+      {!data.works.length && <p className="py-6 text-sm text-mute">{t('admin.worksNone')}</p>}
+      <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {data.works.map((k) => (
+          <li key={k.id} className="overflow-hidden rounded-xl border border-line bg-card">
+            <video src={k.film} poster={k.cover ?? undefined} controls preload="none" className="aspect-video w-full bg-black" />
+            <div className="p-3">
+              <div className="flex items-center gap-2"><Pill tone={tone[k.state] ?? 'neutral'}>{t(('pub.state.' + k.state) as Key)}</Pill><span className="truncate text-xs text-mute">{k.by} · {when(k.at)}</span></div>
+              <p className="mt-2 line-clamp-2 text-sm">{k.idea}</p>
+              <p className="mt-1 truncate text-xs text-mute">{k.seconds}s · {k.aspect} · {k.style}</p>
+              <div className="mt-3 flex gap-2">
+                {k.state !== 'shown' && <Button size="sm" kind="primary" onClick={() => void set(k.id, 'shown')}>{t('admin.worksShow')}</Button>}
+                {k.state !== 'hidden' && <Button size="sm" onClick={() => void set(k.id, 'hidden')}>{t('admin.worksHide')}</Button>}
+                <Link to={'/admin/projects/' + k.id} className="ml-auto self-center text-xs text-dim hover:text-ink">{t('admin.worksOpen')}</Link>
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function Users() {
   const { t } = useT();
   const { data, error } = useLoad<{ users: UserLine[] }>('users');
@@ -287,6 +321,7 @@ export function AdminPage() {
             {tab === 'overview' && <Overview />}
             {tab === 'users' && <Users />}
             {tab === 'work' && <Work />}
+            {tab === 'works' && <Works />}
             {tab === 'settings' && <SettingsTab />}
             {tab === 'spend' && <Spend />}
           </>

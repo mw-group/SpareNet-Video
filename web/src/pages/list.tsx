@@ -12,6 +12,7 @@ import { TEMPLATES } from '../templates';
 import { Button, cx, inputClass } from '../ui';
 import { BriefModal, GuideSwitch, useGuide } from './coach';
 import { CopyModal } from './copy';
+import { taken, useWorks } from './works';
 
 /** Style cards. `words` is what the models are told; the label shown comes from the text table. */
 const LENGTHS = [10, 15, 30, 60];
@@ -34,7 +35,12 @@ export function ListPage({ config }: { config: Config }) {
   const [projects, setProjects] = useState<ProjectLine[] | null>(null);
   // A template picked on its page arrives as ?template=<id> and fills the form once.
   const [from] = useState(() => TEMPLATES.find((p) => p.id === new URLSearchParams(location.search).get('template')));
-  const [idea, setIdea] = useState(from ? from.idea[lang] : '');
+  // What a visitor typed or picked on the page for visitors, or a film picked to make the same kind of.
+  const [kept] = useState(() => { const k = taken(); return { idea: k.idea, like: new URLSearchParams(location.search).get('like') ?? k.like }; });
+  const works = useWorks();
+  const [like, setLike] = useState(kept.like);
+  const model = works?.find((x) => x.id === like);
+  const [idea, setIdea] = useState(from ? from.idea[lang] : kept.idea);
   const [picked, setPicked] = useState(from?.style ?? '');
   const [style, setStyle] = useState('');
   const [group, setGroup] = useState<StyleGroup>(STYLES.find((s) => s.id === from?.style)?.group ?? 'anime');
@@ -45,6 +51,14 @@ export function ListPage({ config }: { config: Config }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => { void api<{ projects: ProjectLine[] }>('/projects').then((r) => setProjects(r.projects)); }, []);
+  // The same kind starts with the look, length and shape of the film it follows; all three can still be changed.
+  useEffect(() => {
+    if (!model) return;
+    const known = STYLES.find((x) => x.words === model.style);
+    if (known) { setPicked(known.id); setGroup(known.group); setStyle(''); } else { setPicked(''); setStyle(model.style); }
+    setSeconds(model.seconds);
+    if (config.aspects.includes(model.aspect)) setAspect(model.aspect);
+  }, [model?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The estimate follows the length, a moment after the user stops changing it.
   useEffect(() => {
@@ -66,7 +80,7 @@ export function ListPage({ config }: { config: Config }) {
     setError('');
     try {
       const words = style.trim() || STYLES.find((s) => s.id === picked)?.words || '';
-      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect, auto });
+      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect, auto, like: model ? model.id : undefined });
       navigate('/p/' + r.id);
     } catch (e) { setError(errorText(e, t, has)); setBusy(false); }
   };
@@ -92,6 +106,16 @@ export function ListPage({ config }: { config: Config }) {
 
           {asking && <BriefModal close={() => setAsking(false)} go={(notes) => void create(notes)} />}
           <form onSubmit={(e) => { e.preventDefault(); void create(); }} className="mt-8 rounded-3xl border border-line bg-card/90 p-5 shadow-2xl shadow-black/30 backdrop-blur">
+            {model && (
+              <div className="mb-3 flex items-center gap-3 rounded-xl border border-pri/40 bg-pri-s p-2 pr-3">
+                <video src={model.film} poster={model.cover ?? undefined} muted loop autoPlay playsInline className="h-14 w-24 shrink-0 rounded-lg bg-black object-cover" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium">{t('work.following')}</div>
+                  <p className="truncate text-xs text-dim">“{model.idea}” · {t('work.takes', { n: model.shots })}</p>
+                </div>
+                <button type="button" onClick={() => setLike('')} className="text-xs text-dim hover:text-ink">{t('work.drop')}</button>
+              </div>
+            )}
             {from && <p className="mb-2 rounded-xl bg-pri-s px-3 py-2 text-xs text-ink">{t('tpl.filled', { name: from.title[lang] })}</p>}
             <textarea className={cx(inputClass, 'h-28 resize-none border-transparent bg-transparent px-1 text-base focus:border-transparent')} aria-label={t('new.idea')} placeholder={t('new.idea')} value={idea} onChange={(e) => setIdea(e.target.value)} maxLength={1000} />
             <div className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
