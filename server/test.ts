@@ -1185,4 +1185,9 @@ test('the final cut on the video server: clips in order, a fade unpacks only its
   assert.equal(done.state, 'done');
   if (done.state === 'done') assert.deepEqual(done.made.data, { seconds: 9.5, shots: 2, music: false });
   await assert.rejects(cut.submit({ prompt: '', refs: [], input: { cuts: [{ shot: 'k1', seconds: 5, file: 'none' }], music: null } } as never), /no clip/);
+
+  // The service's own node gets the whole plan as text, with the picture size for the film's shape.
+  const { ffmpegGraph } = await import('./comfy-compose.ts');
+  const own = ffmpegGraph([{ name: 'a.mp4' }, { name: 'b.mp4', fade: true }], null, { width: 832, height: 480 });
+  assert.deepEqual(JSON.parse(String(own.save!.inputs.plan)), { cuts: [{ file: 'a.mp4', fade: false }, { file: 'b.mp4', fade: true }], music: null, width: 832, height: 480 });
 });

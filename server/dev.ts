@@ -28,7 +28,8 @@ import { spendGuard, type Spend } from './spend.ts';
  *   VIDEO_TEXT=claude          text from Claude, key file ~/keys/game-anthropic.key (VIDEO_ANTHROPIC_KEY_FILE)
  *   VIDEO_IMAGE=openai         pictures from OpenAI, key file ~/keys/game-openai.key (VIDEO_OPENAI_KEY_FILE)
  *   VIDEO_COMFY_URL=http://... clips from a ComfyUI server running MiniMax H3
- *   VIDEO_COMPOSE=comfy,ffmpeg where the final cut is joined: comfy = on the ComfyUI server, ffmpeg = on this machine;
+ *   VIDEO_COMPOSE=comfy,ffmpeg where the final cut is joined: comfy = on the ComfyUI server with its own nodes,
+ *                              comfy-ffmpeg = on the ComfyUI server by this service's node (comfy-node/), ffmpeg = on this machine;
  *                              the first one named is used, the other stays a choice in the admin pages
  *   VIDEO_SPEND_LIMIT_USD=3    the most the paid models may cost in total; without it they are not used
  *   VIDEO_ADMINS=a@x.jp,b@x.jp who may open the admin pages (admin@dev.local when not set)
@@ -74,7 +75,8 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   }
   // The final cut can be joined in two places; the first one named is used until an admin picks the other.
   const cutters = (e.VIDEO_COMPOSE ?? '').split(',').map((w) => w.trim()).flatMap((w) => (
-    w === 'ffmpeg' ? [ffmpegCompose({ load: files.get })] : w === 'comfy' && e.VIDEO_COMFY_URL ? [comfyCompose({ url: e.VIDEO_COMFY_URL, load: files.get })] : []
+    w === 'ffmpeg' ? [ffmpegCompose({ load: files.get })]
+      : (w === 'comfy' || w === 'comfy-ffmpeg') && e.VIDEO_COMFY_URL ? [comfyCompose({ url: e.VIDEO_COMFY_URL, load: files.get, how: w === 'comfy' ? 'nodes' : 'ffmpeg' })] : []
   ));
   if (cutters.length) {
     const standIn = adapters.compose;

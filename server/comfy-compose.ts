@@ -7,10 +7,16 @@
 // size and frame rate, as the clips this service makes do.
 
 import type { Adapter, Ask } from './adapters.ts';
-import { comfyPoll, comfyQueue, comfyUpload } from './comfy.ts';
+import { comfyPoll, comfyQueue, comfyUpload, sizeFor } from './comfy.ts';
 
 export interface ComfyComposeOptions {
   url: string;
+  /**
+   * 'nodes' joins with the nodes ComfyUI ships (nothing to install there, but only the simple fade).
+   * 'ffmpeg' hands the plan to this service's own node (comfy-node/video_service_cut), which runs ffmpeg on that
+   * machine and so cuts exactly like the ffmpeg cut on this machine: both halves of a fade, faded sound, looped music.
+   */
+  how?: 'nodes' | 'ffmpeg';
   load: (file: string) => Promise<{ mime: string; bytes: Uint8Array } | null>;
   fetcher?: typeof fetch;
 }
@@ -64,6 +70,11 @@ export function composeGraph(clips: { name: string; fade?: boolean }[], music: s
   return g;
 }
 
+/** The request to this service's own node: the whole plan as one piece of text. */
+export function ffmpegGraph(clips: { name: string; fade?: boolean }[], music: string | null, size: { width: number; height: number }): Graph {
+  return { save: { class_type: 'VideoServiceCut', inputs: { plan: JSON.stringify({ cuts: clips.map((c) => ({ file: c.name, fade: !!c.fade })), music, ...size }) } } };
+}
+
 const EXT: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
 
 export function comfyCompose(options: ComfyComposeOptions): Adapter {
@@ -73,7 +84,7 @@ export function comfyCompose(options: ComfyComposeOptions): Adapter {
   const facts = new Map<string, { shots: number; music: boolean; seconds: number }>();
 
   return {
-    name: 'comfy-cut',
+    name: options.how === 'ffmpeg' ? 'comfy-ffmpeg' : 'comfy-cut',
     limits: { refs: 0, seconds: 0 },
     price: () => 0,
 
@@ -90,7 +101,7 @@ export function comfyCompose(options: ComfyComposeOptions): Adapter {
       const sound = input.music ? await options.load(input.music) : null;
       const music = sound && sound.mime.startsWith('audio/') ? await comfyUpload(base, go, sound.bytes, sound.mime, EXT[sound.mime] ?? 'mp3') : null;
       const seconds = input.cuts.reduce((n, c) => n + c.seconds, 0);
-      const ticket = await comfyQueue(base, go, composeGraph(clips, music, seconds));
+      const ticket = await comfyQueue(base, go, options.how === 'ffmpeg' ? ffmpegGraph(clips, music, sizeFor(ask.aspect, 0.4)) : composeGraph(clips, music, seconds));
       facts.set(ticket, { shots: clips.length, music: !!music, seconds });
       return ticket;
     },
