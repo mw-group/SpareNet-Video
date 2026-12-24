@@ -137,7 +137,7 @@ export function ListPage({ config }: { config: Config }) {
               </div>
               {chosen && !style.trim() && <span className="text-xs text-dim">{t('new.stylePicked', { name: chosen[lang] })}</span>}
             </div>
-            <div className="mt-2 grid max-h-[340px] grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="two-rows-box mt-2"><div className="two-rows grid grid-cols-2 gap-3 overflow-y-auto p-0.5 [--cols:2] sm:grid-cols-3 sm:[--cols:3] lg:grid-cols-6 lg:[--cols:6]">
               {STYLES.filter((s) => s.group === group).map((s) => {
                 const on = picked === s.id && !style.trim();
                 return (
@@ -149,7 +149,7 @@ export function ListPage({ config }: { config: Config }) {
                   </button>
                 );
               })}
-            </div>
+            </div></div>
             <input className={cx(inputClass, 'mt-3')} aria-label={t('new.style')} placeholder={t('new.style')} value={style} onChange={(e) => setStyle(e.target.value)} maxLength={200} />
 
             <div className="mt-5 flex flex-wrap items-baseline gap-3">
@@ -157,7 +157,7 @@ export function ListPage({ config }: { config: Config }) {
               <div className="text-xs text-mute">{t('tech.tellHint')}</div>
             </div>
             {/* All of them in view, chosen in place like the styles: nothing here leads away from the page. */}
-            <div className="mt-2 grid max-h-[340px] grid-cols-2 gap-3 overflow-y-auto p-0.5 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="two-rows-box mt-2"><div className="two-rows grid grid-cols-2 gap-3 overflow-y-auto p-0.5 [--cols:2] sm:grid-cols-3 sm:[--cols:3] lg:grid-cols-6 lg:[--cols:6]">
               {FILM_TECHNIQUES.map((k) => {
                 const on = tell.includes(k.id);
                 return (
@@ -169,7 +169,7 @@ export function ListPage({ config }: { config: Config }) {
                   </button>
                 );
               })}
-            </div>
+            </div></div>
             {FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => (
               <p key={k.id} className="mt-1 text-xs leading-snug text-dim"><span className="text-ink">{k.name[lang]}：</span>{k.does[lang]} <span className="text-mute">{t('tech.when')}{k.when[lang]}</span></p>
             ))}

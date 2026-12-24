@@ -94,3 +94,8 @@ body { background: var(--bg); color: var(--ink); font-family: system-ui, -apple-
 .sheet-in { animation: sheet-in 0.18s ease-out; }
 .box-in { animation: box-in 0.18s cubic-bezier(0.2, 0.8, 0.2, 1); }
 @media (prefers-reduced-motion: reduce) { .sheet-in, .box-in, .page-in, .fade-in, .pop-in, .side-in { animation: none; } }
+
+/* A grid of picture cards that shows two rows and scrolls for the rest. The height follows the width of the
+   cards (16:9 pictures in --cols columns with 12px gaps), plus a sliver of the third row as a hint to scroll. */
+.two-rows-box { container-type: inline-size; }
+.two-rows { max-height: calc((100cqw - 4px - (var(--cols) - 1) * 12px) / var(--cols) * 9 / 16 * 2 + 12px + 6px + 22px); }
