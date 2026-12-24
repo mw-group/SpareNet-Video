@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api, type Work } from '../api';
 import { useT } from '../i18n';
 import { STYLES } from '../styles';
-import { cx } from '../ui';
+import { Modal, cx } from '../ui';
 
 // Films their makers chose to show, the button that starts "the same kind" from one, and the one-sentence
 // box of the visitors' page. What a visitor typed or picked waits in the tab's storage until they are signed in.
@@ -48,12 +48,29 @@ export function WorkCard({ work, same }: { work: Work; same: (id: string) => voi
   const { t, lang } = useT();
   // A look picked from the cards is shown by its name; one written by hand as it was written.
   const look = STYLES.find((x) => x.words === work.style)?.[lang] ?? work.style;
+  const [open, setOpen] = useState(false);
+  const facts = `${work.seconds}s · ${work.aspect} · ${t('work.shots', { n: work.shots })} · ${look}`;
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-card">
-      <Film film={work.film} poster={work.cover} className="aspect-video" />
+      <button type="button" onClick={() => setOpen(true)} aria-label={t('work.open')} className="block w-full cursor-pointer text-left"><Film film={work.film} poster={work.cover} className="aspect-video" /></button>
+      {open && (
+        <Modal title={work.idea} close={() => setOpen(false)} closeLabel={t('node.close')} wide>
+          {/* The film with its sound, large; the list around it only plays it silently. */}
+          <video src={work.film} poster={work.cover ?? undefined} controls autoPlay playsInline className="max-h-[62vh] w-full rounded-xl bg-black" />
+          <div className="mt-4 flex flex-wrap items-center gap-4">
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-ink">“{work.idea}”</p>
+              <p className="mt-1 text-xs text-mute">{facts}</p>
+            </div>
+            <button type="button" onClick={() => { setOpen(false); same(work.id); }} className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-full bg-pri px-5 text-sm font-medium text-pri-ink transition hover:brightness-110">
+              <Wand2 size={15} aria-hidden />{t('work.same')}
+            </button>
+          </div>
+        </Modal>
+      )}
       <div className="flex flex-1 flex-col p-4">
         <p className="line-clamp-2 flex-1 text-sm text-ink">“{work.idea}”</p>
-        <p className="mt-1.5 truncate text-xs text-mute">{work.seconds}s · {work.aspect} · {t('work.shots', { n: work.shots })} · {look}</p>
+        <p className="mt-1.5 truncate text-xs text-mute">{facts}</p>
         <button type="button" onClick={() => same(work.id)} className="mt-3 inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-pri-s text-sm font-medium text-ink transition hover:bg-pri hover:text-pri-ink">
           <Wand2 size={14} aria-hidden />{t('work.same')}
         </button>
