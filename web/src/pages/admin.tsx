@@ -341,7 +341,7 @@ export function AdminPage({ level, sees }: { level: 'super' | 'ops' | 'finance';
   const can = (...needs: string[]) => needs.every((n) => sees.includes(n));
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-6xl px-6 py-6">
+      <div className="px-6 py-6">
         {user ? <User id={user.id} pays={level !== 'ops'} /> : project && can('projects') ? <Project id={project.id} /> : (
           <div key={tab} className="fade-in">
             {tab === 'overview' && <Dashboard />}

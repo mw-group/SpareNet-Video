@@ -16,7 +16,7 @@ const INK = '#9a9aa8';
 interface Day { day: string; joined?: number; active?: number; income?: number; used?: number; cost?: number; [k: string]: number | string | undefined }
 interface Data {
   days: number; people: boolean; money: boolean; rows: Day[];
-  users?: number; open?: { queued: number; running: number };
+  users?: number; usersBefore?: number; week?: { now: number; before: number }; open?: { queued: number; running: number };
   failed?: { id: string; error: string | null; done_at: string | null; kind: string; project_id: string; project: string; email: string }[];
   byModel?: { model: string; calls: number; micro: number }[];
   top?: { id: string; email: string; used: number }[];
@@ -25,13 +25,15 @@ interface Data {
 
 const usd = (micro: number) => '$' + (micro / 1_000_000).toFixed(2);
 const short = (day: string) => day.slice(5).replace('-', '/');
+/** Growth against what there was before, as a signed percentage; a dash when there was nothing to compare with. */
+const rate = (more: number, base: number) => (base > 0 ? `${more >= 0 ? '+' : ''}${((more / base) * 100).toFixed(1)}%` : '—');
 
 function Card({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
   return <section className={cx('rounded-2xl border border-line bg-card p-4', className)}><h2 className="mb-3 text-sm font-medium text-dim">{title}</h2>{children}</section>;
 }
 
 /** One number for today, with how it moved against yesterday. `down` marks numbers where less is better. */
-function Stat({ label, now, before, show = String, down }: { label: string; now: number; before: number; show?: (n: number) => string; down?: boolean }) {
+function Stat({ label, now, before, show = String, down, more }: { label: string; now: number; before: number; show?: (n: number) => string; down?: boolean; more?: string }) {
   const { t } = useT();
   const diff = now - before;
   const good = down ? diff < 0 : diff > 0;
@@ -42,6 +44,7 @@ function Stat({ label, now, before, show = String, down }: { label: string; now:
       <div className={cx('mt-0.5 text-xs tabular-nums', diff === 0 ? 'text-mute' : good ? 'text-ok' : 'text-err')}>
         {diff === 0 ? t('dash.same') : `${diff > 0 ? '▲' : '▼'} ${show(Math.abs(diff))} ${t('dash.vsYesterday')}`}
       </div>
+      {more && <div className="mt-0.5 text-xs text-mute tabular-nums">{more}</div>}
     </div>
   );
 }
@@ -64,6 +67,10 @@ export function Dashboard() {
   const made = (r: Day) => KINDS.reduce((sum, [k]) => sum + n(r, k), 0);
   const most = Math.max(1, ...(data.byModel ?? []).map((m) => m.micro));
   const every = Math.max(0, Math.ceil(rows.length / 10) - 1);
+  // People in all at the end of each day: those from before the first day shown plus each day's newcomers.
+  const grew = data.rows.reduce((sum, r) => sum + n(r, 'joined'), 0);
+  let sofar = data.usersBefore ?? 0;
+  const totals = rows.map((r) => ({ label: r.label, total: (sofar += n(r, 'joined')) }));
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -77,7 +84,12 @@ export function Dashboard() {
       </div>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3">
         {data.people && <>
-          <Stat label={t('dash.joined')} now={n(today, 'joined')} before={n(before, 'joined')} />
+          <div className="rounded-2xl border border-line bg-card px-4 py-3">
+            <div className="text-xs text-dim">{t('dash.total')}</div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums">{data.users ?? 0}</div>
+            <div className={cx('mt-0.5 text-xs tabular-nums', grew > 0 ? 'text-ok' : 'text-mute')}>{t('dash.grew', { days: data.days, n: grew, rate: rate(grew, data.usersBefore ?? 0) })}</div>
+          </div>
+          <Stat label={t('dash.joined')} now={n(today, 'joined')} before={n(before, 'joined')} more={t('dash.week', { now: data.week?.now ?? 0, rate: rate((data.week?.now ?? 0) - (data.week?.before ?? 0), data.week?.before ?? 0) })} />
           <Stat label={t('dash.active')} now={n(today, 'active')} before={n(before, 'active')} />
           <Stat label={t('dash.made')} now={made(today)} before={made(before)} />
           <Stat label={t('dash.failed')} now={n(today, 'jobs.failed')} before={n(before, 'jobs.failed')} down />
@@ -105,6 +117,17 @@ export function Dashboard() {
       )}
       {data.people && (
         <div className="grid gap-4 lg:grid-cols-2">
+          <Card title={t('dash.totalChart')} className="lg:col-span-2">
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={totals} margin={{ top: 8, right: 16, bottom: 0, left: 0 }}>
+                <CartesianGrid stroke={GRID} vertical={false} />
+                <XAxis dataKey="label" interval={every} {...axis} />
+                <YAxis width={40} allowDecimals={false} domain={['auto', 'auto']} {...axis} axisLine={false} />
+                <Tooltip {...tip} />
+                <Line type="monotone" dataKey="total" name={t('dash.total')} stroke={C.blue} strokeWidth={2} dot={false} activeDot={{ r: 4, stroke: '#17171f', strokeWidth: 2 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          </Card>
           <Card title={t('dash.usersChart', { n: data.users ?? 0 })}>
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={rows} margin={{ top: 8, right: 8, bottom: 0, left: 0 }} barGap={2}>
