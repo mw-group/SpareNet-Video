@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import uuid
 
 # Seconds a fade into or out of black takes.
@@ -25,6 +26,10 @@ MUSIC_VOLUME = 0.25
 # Only files this service uploaded are read: "service-<uuid>.<ext>" directly in the input folder.
 NAME = re.compile(r"^service-[0-9a-f-]{36}\.(mp4|webm|mp3|wav|flac|ogg|m4a)$")
 MOST_CLIPS = 100
+# What the service left in ComfyUI's output/video folder (clips, films, frames for the content check) is taken
+# away after this many hours: the service fetched its copy within minutes of each one being made.
+KEEP_HOURS = 24
+LEFT = re.compile(r"^(service_\d+_?\.(mp4|webm)|service-film-[0-9a-f-]{36}\.mp4|check_\d+_?\.png)$")
 
 
 class PlanError(Exception):
@@ -143,6 +148,29 @@ def cut(plan, input_dir, output_dir, ffmpeg="ffmpeg", ffprobe="ffprobe", keep=Fa
     return "video/" + name, seconds
 
 
+def sweep(output_dir, now=None, keep_hours=KEEP_HOURS):
+    """Deletes the service's own old files directly in output_dir/video and returns how many went.
+
+    Only names this service's graphs write are touched, never a folder, never anything else in ComfyUI.
+    """
+    folder = os.path.join(output_dir, "video")
+    oldest = (time.time() if now is None else now) - keep_hours * 3600
+    gone = 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            if LEFT.match(name) and os.path.isfile(path) and not os.path.islink(path) and os.path.getmtime(path) < oldest:
+                os.remove(path)
+                gone += 1
+        except OSError:
+            pass
+    return gone
+
+
 class VideoServiceCut:
     @classmethod
     def INPUT_TYPES(cls):
@@ -166,6 +194,11 @@ class VideoServiceCut:
             asked, folder_paths.get_input_directory(), folder_paths.get_output_directory(),
             os.environ.get("VIDEO_SERVICE_FFMPEG", "ffmpeg"), os.environ.get("VIDEO_SERVICE_FFPROBE", "ffprobe"),
         )
+        # Tidying up comes after the film, and a problem there never fails the film.
+        try:
+            sweep(folder_paths.get_output_directory())
+        except Exception:
+            pass
         subfolder, filename = made.split("/")
         # The same shape ComfyUI's own video saving reports, so one reader serves both.
         return {"ui": {"images": [{"filename": filename, "subfolder": subfolder, "type": "output", "metadata": {"kind": "video", "duration": seconds}}], "animated": (True,)}}
