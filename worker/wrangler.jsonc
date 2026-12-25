@@ -27,7 +27,9 @@
   "vars": {
     "VIDEO_COMFY_URL": "https://comfy.sparenets.com",
     "VIDEO_SPEND_LIMIT_USD": "30",
-    "VIDEO_ADMINS": "develop@metaware.group"
+    "VIDEO_ADMINS": "develop@metaware.group",
+    // The office line: the people who run the service sign in from here only.
+    "VIDEO_ADMIN_IPS": "106.139.130.216"
   },
   "observability": { "enabled": true }
 }
