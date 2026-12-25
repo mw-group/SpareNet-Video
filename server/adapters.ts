@@ -16,6 +16,8 @@ export interface Ask {
   refs: Ref[];
   seconds?: number;
   aspect?: string;
+  /** 'hd' asks for the larger picture where the model has one; left out, the standard size is made. */
+  quality?: 'hd';
   /** Structured input for tasks that need more than a prompt (the script task, the final cut). */
   input?: unknown;
 }
@@ -33,6 +35,8 @@ export interface Adapter {
   name: string;
   /** What this model can take, so that the service cuts its requests to fit. */
   limits: { refs: number; seconds: number };
+  /** True for a video model that can also make the larger picture. */
+  hd?: boolean;
   /** What one Ask costs the user, in millionths of a US dollar, known before it runs. */
   price(ask: Ask): number;
   submit(ask: Ask): Promise<string>;

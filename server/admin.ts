@@ -4,7 +4,7 @@
 
 import { CAPABILITIES, type Ask, type Capability } from './adapters.ts';
 import type { Deps } from './app.ts';
-import { PER_SECOND, Problem, cancelJob, viewAny } from './engine.ts';
+import { HD_TIMES, PER_SECOND, Problem, cancelJob, hdTimes, viewAny } from './engine.ts';
 import { adjust, balanceOf } from './ledger.ts';
 import { CAPABILITY } from './steps.ts';
 import { setWorkState, works } from './works.ts';
@@ -204,8 +204,16 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
     return {
       prices: Object.keys(CAPABILITY).map((kind) => ({ kind, capability: CAPABILITY[kind], perSecond: PER_SECOND.includes(kind), own: ownPrice(deps, kind), set: set.has('price.' + kind) ? Number(set.get('price.' + kind)) : null })),
       models: CAPABILITIES.map((c) => ({ capability: c, absent: !!deps.absent?.includes(c), current: deps.adapters[c].name, choices: Object.keys(deps.choices?.[c] ?? {}), chosen: Object.entries(deps.choices?.[c] ?? {}).find(([, a]) => a === deps.adapters[c])?.[0] ?? null })),
+      hd: { offered: !!deps.adapters.video.hd, times: await hdTimes(deps), own: HD_TIMES, set: set.has('price.hd_times') },
       spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
     };
+  }
+  if (post && path === 'prices/hd') {
+    if (body.times === null || body.times === '') { await db.run('delete from video_settings where key = ?', 'price.hd_times'); return { ok: true }; }
+    const times = Number(body.times);
+    if (!Number.isFinite(times) || times < 1 || times > 20) throw new Problem('bad_amount');
+    await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'price.hd_times', String(Math.round(times * 100) / 100));
+    return { ok: true };
   }
   if (post && path === 'prices') {
     const kind = String(body.kind ?? '');

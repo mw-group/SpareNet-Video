@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Adapter, Ask, Made } from './adapters.ts';
 import { background } from './background.ts';
-import { sizeFor } from './comfy.ts';
+import { HD_MEGAPIXELS, sizeFor } from './comfy.ts';
 
 export interface ComposeOptions {
   load: (file: string) => Promise<{ mime: string; bytes: Uint8Array } | null>;
@@ -46,7 +46,7 @@ export function ffmpegCompose(options: ComposeOptions): Adapter {
       const hasMusic = !!music && music.mime.startsWith('audio/');
       if (hasMusic) await writeFile(join(dir, 'music'), music!.bytes);
 
-      const { width, height } = sizeFor(ask.aspect, 0.4);
+      const { width, height } = sizeFor(ask.aspect, ask.quality === 'hd' ? HD_MEGAPIXELS : 0.4);
       const args: string[] = ['-v', 'error', '-y'];
       for (const c of clips) args.push('-i', c.path);
       if (hasMusic) args.push('-stream_loop', '-1', '-i', join(dir, 'music'));

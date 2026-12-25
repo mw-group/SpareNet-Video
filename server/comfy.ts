@@ -13,6 +13,8 @@ export interface ComfyOptions {
   perSecond?: number;
   /** Picture area in megapixels. 0.4 is 864 x 480 for a wide picture. */
   megapixels?: number;
+  /** Picture area for the larger picture. 0.9 is 1280 x 704 for a wide picture. */
+  hdMegapixels?: number;
   steps?: number;
   models?: Partial<typeof MODELS>;
   /** Sent with every request, for a server behind an access gate. */
@@ -28,6 +30,8 @@ const MODELS = {
 };
 
 const FPS = 24;
+/** The larger picture: 1280 x 704 for a wide film. On a 32 GB card a clip takes about twice as long as the standard one. */
+export const HD_MEGAPIXELS = 0.9;
 /** The model was trained on clips of about 5 to 15 seconds. */
 export const COMFY_LIMITS = { refs: 9, seconds: 15 };
 
@@ -153,6 +157,7 @@ export function comfyVideo(options: ComfyOptions): Adapter {
   return {
     name: 'minimax-h3',
     limits: COMFY_LIMITS,
+    hd: true,
     price: (ask) => perSecond * 10_000 * Math.ceil(ask.seconds ?? 5),
 
     async submit(ask) {
@@ -164,7 +169,7 @@ export function comfyVideo(options: ComfyOptions): Adapter {
         pictures.push(await comfyUpload(base, go, got.bytes, got.mime, got.mime.split('/')[1]!));
       }
       const seed = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
-      return comfyQueue(base, go, graphFor(ask, pictures, { ...settings, seed }));
+      return comfyQueue(base, go, graphFor(ask, pictures, { ...settings, ...(ask.quality === 'hd' ? { megapixels: options.hdMegapixels ?? HD_MEGAPIXELS } : {}), seed }));
     },
 
     poll: (ticket) => comfyPoll(base, go, ticket),

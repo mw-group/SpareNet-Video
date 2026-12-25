@@ -128,7 +128,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return new Response(f.bytes as BodyInit, { headers });
   }
 
-  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, steps: STEPS.filter((s) => s !== 'sound' || !deps.absent?.includes('sound')), chat: !!deps.planner, retake: !!deps.retake });
+  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, hd: !!deps.adapters.video.hd, steps: STEPS.filter((s) => s !== 'sound' || !deps.absent?.includes('sound')), chat: !!deps.planner, retake: !!deps.retake });
 
   // Stripe reports payments and refunds here. It carries no session; its signature is what is checked.
   if (post && path === '/api/stripe/hook') return deps.stripe ? stripeHook(deps.stripe, db, req, now) : json({ error: 'not_found' }, 404);
@@ -240,7 +240,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   if (level) throw new Problem('admin_manages', 403);
 
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
-  if (get && path === '/api/estimate') return json({ cost: await estimate(deps, Number(url.searchParams.get('seconds'))) });
+  if (get && path === '/api/estimate') return json({ cost: await estimate(deps, Number(url.searchParams.get('seconds')), url.searchParams.get('quality')) });
   if (post && path === '/api/projects') {
     const b = await body();
     // "The same kind" as a shown film: how that one was made goes along under the new idea.

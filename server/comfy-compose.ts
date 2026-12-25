@@ -7,7 +7,7 @@
 // size and frame rate, as the clips this service makes do.
 
 import type { Adapter, Ask } from './adapters.ts';
-import { comfyPoll, comfyQueue, comfyUpload, sizeFor, withHeaders } from './comfy.ts';
+import { HD_MEGAPIXELS, comfyPoll, comfyQueue, comfyUpload, sizeFor, withHeaders } from './comfy.ts';
 
 export interface ComfyComposeOptions {
   url: string;
@@ -103,7 +103,7 @@ export function comfyCompose(options: ComfyComposeOptions): Adapter {
       const sound = input.music ? await options.load(input.music) : null;
       const music = sound && sound.mime.startsWith('audio/') ? await comfyUpload(base, go, sound.bytes, sound.mime, EXT[sound.mime] ?? 'mp3') : null;
       const seconds = input.cuts.reduce((n, c) => n + c.seconds, 0);
-      const ticket = await comfyQueue(base, go, options.how === 'ffmpeg' ? ffmpegGraph(clips, music, sizeFor(ask.aspect, 0.4)) : composeGraph(clips, music, seconds));
+      const ticket = await comfyQueue(base, go, options.how === 'ffmpeg' ? ffmpegGraph(clips, music, sizeFor(ask.aspect, ask.quality === 'hd' ? HD_MEGAPIXELS : 0.4)) : composeGraph(clips, music, seconds));
       facts.set(ticket, { shots: clips.length, music: !!music, seconds });
       return ticket;
     },

@@ -66,6 +66,10 @@ interface VersionRow { id: string; node_id: string; n: number; data: string; fil
 interface JobRow { id: string; node_id: string; user_id: string; adapter: string; request: string; uses: string; external_id: string | null; status: string; tries: number; held: number; note: string; error: string | null }
 
 export const ASPECTS = ['16:9', '9:16', '1:1'];
+/** A project with the quality it is made in: 'hd' when it has a row in video_quality, else nothing. */
+const PROJECT_ROW = 'select p.*, (select q.quality from video_quality q where q.project_id = p.id) as quality from video_projects p where p.id = ?';
+/** How many times the standard price a second of video in the larger picture costs, unless the admin pages say otherwise. */
+export const HD_TIMES = 2;
 const at = (env: Env) => (env.now?.() ?? new Date()).toISOString();
 const id = () => crypto.randomUUID();
 
@@ -74,7 +78,7 @@ async function say(env: Env, project: string, role: 'system' | 'user', code: str
 }
 
 async function projectOf(env: Env, user: string, project: string): Promise<ProjectRow> {
-  const p = await env.db.get<ProjectRow>('select * from video_projects where id = ?', project);
+  const p = await env.db.get<ProjectRow>(PROJECT_ROW, project);
   if (!p || p.user_id !== user) throw new Problem('not_found', 404);
   return p;
 }
@@ -91,7 +95,7 @@ const needsOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from
 const usersOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.node_id where d.on_id = ?', node);
 
 /** `more` is added under the idea as it is: lines the service itself writes for the script model, not counted against the idea's length. */
-export async function createProject(env: Env, user: string, input: { idea?: unknown; style?: unknown; aspect?: unknown; seconds?: unknown }, more = ''): Promise<string> {
+export async function createProject(env: Env, user: string, input: { idea?: unknown; style?: unknown; aspect?: unknown; seconds?: unknown; quality?: unknown }, more = ''): Promise<string> {
   const idea = typeof input.idea === 'string' ? input.idea.trim() : '';
   const style = typeof input.style === 'string' ? input.style.trim().slice(0, 200) : '';
   const aspect = typeof input.aspect === 'string' && ASPECTS.includes(input.aspect) ? input.aspect : '16:9';
@@ -100,6 +104,8 @@ export async function createProject(env: Env, user: string, input: { idea?: unkn
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
   const project = id();
   await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, idea.slice(0, 40), more ? `${idea}${idea.includes('\n\n') ? '\n' : '\n\n'}${more}` : idea, style || 'animation', aspect, seconds, at(env));
+  // The larger picture only where the video model in use can make it.
+  if (input.quality === 'hd' && env.adapters.video.hd) await env.db.run(`insert into video_quality (project_id, quality) values (?, 'hd')`, project);
   await env.db.run(`insert into video_nodes (id, project_id, step, kind, key, title, status, sort) values (?, ?, 'script', 'script', ?, '', 'ready', 0)`, id(), project, SCRIPT_KEY);
   await say(env, project, 'system', 'created');
   if ((input as { auto?: unknown }).auto === true) await autopilot(env, user, project);
@@ -188,8 +194,15 @@ export async function priceOf(env: Env, kind: string, ask: Ask): Promise<number>
   const as = PRICE_AS[kind] ?? kind;
   const set = await env.db.get<{ value: string }>('select value from video_settings where key = ?', 'price.' + as);
   const unit = set ? Number(set.value) : NaN;
-  if (!Number.isInteger(unit) || unit < 0) return env.adapters[ask.capability].price(ask);
-  return PER_SECOND.includes(as) ? unit * (ask.seconds ?? 1) : unit;
+  const plain = !Number.isInteger(unit) || unit < 0 ? env.adapters[ask.capability].price(ask) : PER_SECOND.includes(as) ? unit * (ask.seconds ?? 1) : unit;
+  // The larger picture keeps the video server busy longer, so a second of it costs a multiple of the standard second.
+  return ask.capability === 'video' && ask.quality === 'hd' ? Math.round(plain * (await hdTimes(env))) : plain;
+}
+
+export async function hdTimes(env: Pick<Env, 'db'>): Promise<number> {
+  const set = await env.db.get<{ value: string }>('select value from video_settings where key = ?', 'price.hd_times');
+  const n = set ? Number(set.value) : NaN;
+  return Number.isFinite(n) && n >= 1 && n <= 20 ? n : HD_TIMES;
 }
 
 const RUNNABLE: Status[] = ['ready', 'review', 'confirmed', 'failed', 'stale'];
@@ -272,7 +285,7 @@ async function reconcile(env: Env, project: string, script: Script) {
 /** Takes a whole project away. Only for a copy that could not be finished. */
 async function dropProject(env: Env, project: string) {
   for (const n of await nodesOf(env, project)) await drop(env, n);
-  for (const table of ['video_messages', 'video_pilot', 'video_works']) await env.db.run(`delete from ${table} where project_id = ?`, project);
+  for (const table of ['video_messages', 'video_pilot', 'video_works', 'video_quality']) await env.db.run(`delete from ${table} where project_id = ?`, project);
   await env.db.run('delete from video_projects where id = ?', project);
 }
 
@@ -300,7 +313,7 @@ async function confirm(env: Env, node: NodeRow) {
  * leaves the characters, the places and the other shots alone.
  */
 async function restore(env: Env, projectId: string) {
-  const project = await env.db.get<ProjectRow>('select * from video_projects where id = ?', projectId);
+  const project = await env.db.get<ProjectRow>(PROJECT_ROW, projectId);
   if (!project) return;
   // In the order things are made, so that a node is looked at after everything it needs.
   for (const row of await nodesOf(env, projectId)) {
@@ -354,7 +367,7 @@ async function absorb(env: Env, node: NodeRow) {
   const look0 = seen && /^image\/(png|jpeg|webp)$/.test(seen.mime) ? seen : null;
   if (!look0 && !(v.note && env.relook)) return;
   const holder = await env.db.get<{ id: string; data: string }>('select v.id, v.data from video_nodes n join video_versions v on v.id = n.version_id where n.project_id = ? and n.key = ?', node.project_id, SCRIPT_KEY);
-  const project = await env.db.get<ProjectRow>('select * from video_projects where id = ?', node.project_id);
+  const project = await env.db.get<ProjectRow>(PROJECT_ROW, node.project_id);
   if (!holder || !project) return;
   const script = JSON.parse(holder.data) as Script;
   const [, which] = node.key.split(':');
@@ -788,10 +801,11 @@ export async function listProjects(env: Env, user: string) {
 const TYPICAL = { shotSeconds: 6, characters: 2, scenes: 2 };
 
 /** About what a whole film of this length costs, before there is a script to count from. */
-export async function estimate(env: Env, seconds: number): Promise<number> {
+export async function estimate(env: Env, seconds: number, quality?: string | null): Promise<number> {
   if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) throw new Problem('bad_seconds');
   const shots = Math.max(1, Math.round(seconds / TYPICAL.shotSeconds));
-  const one = (kind: string, secs?: number) => priceOf(env, kind, { capability: CAPABILITY[kind], task: kind, prompt: '', refs: [], seconds: secs });
+  const hd = quality === 'hd' && env.adapters.video.hd ? { quality: 'hd' as const } : {};
+  const one = (kind: string, secs?: number) => priceOf(env, kind, { capability: CAPABILITY[kind], task: kind, prompt: '', refs: [], seconds: secs, ...hd });
   let sum = await one('script') + (env.absent?.includes('sound') ? 0 : await one('music', seconds)) + await one('final');
   sum += TYPICAL.characters * (await one('character_design') + await one('character_turn') + await one('character_faces'));
   sum += TYPICAL.scenes * (await one('scene_main') + await one('scene_views'));
@@ -854,7 +868,7 @@ export async function view(env: Env, user: string, projectId: string) {
   const auto = { on: !!(await env.db.get('select 1 from video_pilot where project_id = ?', projectId)), cost: await pilotCost(env, project, nodes), left: (await pilotNodes(env, nodes)).filter((n) => n.status !== 'confirmed').length };
   // Whether the people who run the service show this film on the public pages.
   const work = (await env.db.get<{ state: string }>('select state from video_works where project_id = ?', projectId))?.state === 'shown' ? 'shown' : null;
-  return { work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds }, nodes: out, stage, messages, balance, advice };
+  return { work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds, quality: project.quality === 'hd' ? 'hd' : 'sd' }, nodes: out, stage, messages, balance, advice };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {
@@ -890,7 +904,7 @@ function freeAsk(node: NodeRow, project: Project, free: FreeRow, needs: NodeRow[
   }
   const named = refs.map((r, i) => `Picture ${i + 1} is ${r.label}.`).join(' ');
   const extra = note ? ` Change asked for: ${note}` : '';
-  const base = { task: node.kind, aspect: project.aspect, refs };
+  const base = { task: node.kind, aspect: project.aspect, refs, ...(project.quality === 'hd' ? { quality: 'hd' as const } : {}) };
   if (node.kind === 'free_video') {
     const seconds = Math.max(1, limits.seconds ? Math.min(free.seconds, limits.seconds) : free.seconds);
     return { ...base, capability: 'video', seconds, prompt: `${named} ${free.prompt} No subtitles, captions or other text on screen.${extra}`.trim() };
@@ -1175,7 +1189,7 @@ async function pilotNodes(env: Env, nodes: NodeRow[]): Promise<NodeRow[]> {
 async function pilotCost(env: Env, project: ProjectRow, nodes: NodeRow[]): Promise<number> {
   const script = nodes.find((n) => n.key === SCRIPT_KEY);
   if (script && script.status !== 'confirmed' && nodes.filter((n) => !isFree(n)).length === 1) {
-    const whole = await estimate(env, project.seconds);
+    const whole = await estimate(env, project.seconds, project.quality);
     const made = script.status === 'review' || script.status === 'queued' || script.status === 'running';
     return made ? whole - (await priceOf(env, 'script', { capability: CAPABILITY.script, task: 'script', prompt: '', refs: [] })) : whole;
   }
@@ -1259,6 +1273,7 @@ export async function copyProject(env: Env, user: string, projectId: string, inp
   const title = (typeof input.title === 'string' && input.title.trim() ? input.title.trim() : from.title + ' 2').slice(0, 60);
   const project = id();
   await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, title, from.idea, from.style, from.aspect, from.seconds, at(env));
+  if (from.quality === 'hd') await env.db.run(`insert into video_quality (project_id, quality) values (?, 'hd')`, project);
   try {
     const nodes = (await nodesOf(env, projectId)).filter((n) => !setting || (!isFree(n) && SETTING_STEPS.includes(n.step)));
     const nodeId = new Map(nodes.map((n) => [n.id, id()]));

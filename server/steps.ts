@@ -113,7 +113,7 @@ export const CAPABILITY: Record<string, Capability> = {
   free_image: 'image', free_video: 'video',
 };
 
-export interface Project { idea: string; style: string; aspect: string; seconds: number }
+export interface Project { idea: string; style: string; aspect: string; seconds: number; quality?: string | null }
 /** The current picture or clip of a needed node, by that node's key. */
 export type Upstream = Map<string, { file: string | null }>;
 
@@ -142,7 +142,7 @@ function named(list: Ref[]): string {
 export function buildAsk(key: string, kind: string, project: Project, script: Script | null, up: Upstream, limits: { refs: number; seconds: number }, note = ''): Ask {
   const style = `Style: ${project.style}.`;
   const extra = note ? ` Change asked for: ${note}` : '';
-  const base = { capability: CAPABILITY[kind], task: kind, aspect: project.aspect };
+  const base = { capability: CAPABILITY[kind], task: kind, aspect: project.aspect, ...(project.quality === 'hd' ? { quality: 'hd' as const } : {}) };
   if (kind === 'script') {
     return { ...base, prompt: `Write a shot-by-shot script for a ${project.seconds} second film. Idea: ${project.idea}. ${style}${extra}`, refs: [], input: { idea: project.idea, seconds: project.seconds, style: project.style, note } };
   }

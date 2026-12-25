@@ -1449,3 +1449,41 @@ test('with no model for music a film is planned, priced and cut without it, and 
   const sound = (await s.call('GET', '/api/admin/settings')).data.models.find((m: any) => m.capability === 'sound');
   assert.deepEqual([sound.absent, sound.choices], [true, []]);
 });
+
+test('a project in the larger picture asks the video model for it, costs a multiple per second of video, and only where the model can', async () => {
+  const s = setup({ polls: 1 }, { admins: ['boss@dev.local'] });
+  await s.signIn('m@dev.local', 500_000_000);
+  // The stand-in video model has no larger picture: the wish is dropped and nothing costs more.
+  assert.equal((await s.call('GET', '/api/config')).data.hd, false);
+  const plain = (await s.call('GET', '/api/estimate?seconds=20')).data.cost;
+  assert.equal((await s.call('GET', '/api/estimate?seconds=20&quality=hd')).data.cost, plain);
+  const no = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20, quality: 'hd' })).data.id;
+  assert.equal((await s.call('GET', '/api/projects/' + no)).data.project.quality, 'sd');
+
+  const asked: (string | undefined)[] = [];
+  const video = s.deps.adapters.video;
+  s.deps.adapters.video = { ...video, hd: true, submit: (ask) => { asked.push(ask.quality); return video.submit(ask); } };
+  assert.equal((await s.call('GET', '/api/config')).data.hd, true);
+  const big = (await s.call('GET', '/api/estimate?seconds=20&quality=hd')).data.cost;
+  const clips = 3 * video.price({ capability: 'video', task: 'shot', prompt: '', refs: [], seconds: 7 });
+  assert.equal(big - plain, clips);
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20, quality: 'hd' })).data.id;
+  await drive(s, 'final', id);
+  const view = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.equal(view.project.quality, 'hd');
+  assert.ok(asked.length > 0 && asked.every((q) => q === 'hd'));
+  const shot = view.nodes.find((n: any) => n.kind === 'shot');
+  assert.equal(shot.version.cost, 2 * video.price({ capability: 'video', task: 'shot', prompt: '', refs: [], seconds: shot.version.data.seconds }));
+  // A copy stays in the larger picture.
+  const copy = (await s.call('POST', `/api/projects/${id}/copy`, {})).data.id;
+  assert.equal((await s.call('GET', '/api/projects/' + copy)).data.project.quality, 'hd');
+
+  // The people who run the service set how many times the standard second it costs.
+  await s.signIn('boss@dev.local');
+  assert.deepEqual((await s.call('GET', '/api/admin/settings')).data.hd, { offered: true, times: 2, own: 2, set: false });
+  assert.equal((await s.call('POST', '/api/admin/prices/hd', { times: 0.5 })).data.error, 'bad_amount');
+  await s.call('POST', '/api/admin/prices/hd', { times: 1.5 });
+  assert.equal((await s.call('GET', '/api/admin/settings')).data.hd.times, 1.5);
+  await s.signIn('m@dev.local');
+  assert.equal((await s.call('GET', '/api/estimate?seconds=20&quality=hd')).data.cost - plain, clips / 2);
+});

@@ -177,6 +177,12 @@ create table if not exists video_auto (
 
 -- Projects the user handed over to be finished without asking: every step is started as soon as it can
 -- start and confirmed as soon as it comes back, until the film is there or something stops the run.
+-- Projects whose clips and film are made in the larger picture size. A project without a row is standard.
+create table if not exists video_quality (
+  project_id text primary key references video_projects(id),
+  quality text not null
+);
+
 create table if not exists video_pilot (
   project_id text primary key references video_projects(id)
 );
