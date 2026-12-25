@@ -216,7 +216,7 @@ const Card = memo(function Card({ data }: NodeProps<FlowNode<CardData>>) {
         </div>
       )}
       <Words node={node} script={script} />
-      {node.error && <p className="shrink-0 text-xs text-err">{node.error.slice(0, 140)}</p>}
+      {node.error && <p className="shrink-0 text-xs text-err">{node.error === 'blocked' ? t('node.blocked') : node.error.slice(0, 140)}</p>}
       <div className="mt-auto shrink-0 space-y-1.5">
         {v?.note && <div className="line-clamp-2 text-xs text-warn">{t('msg.note', { note: v.note })}</div>}
         {v && <div className="truncate text-xs text-mute">{t('node.version', { n: v.n, cost: money(v.cost) })}</div>}

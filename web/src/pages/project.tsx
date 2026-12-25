@@ -195,6 +195,7 @@ function Log({ messages, stepName, settle, retry }: { messages: Message[]; stepN
         // The name of the thing a line is about, and the reason a run stopped, in the reader's language.
         const kind = 'kind.' + m.detail.kind;
         const why = 'refresh.why.' + m.detail.reason;
+        if (m.code === 'node_failed' && m.detail.error === 'blocked') m = { ...m, detail: { ...m.detail, error: t('node.blockedShort') } };
         const vars = { ...m.detail, ...(typeof m.detail.cost === 'number' ? { cost: money(m.detail.cost) } : {}), step: stepName(m.detail.step ?? null), name: has(kind) ? t(kind, { title: m.detail.title ?? '' }) : '', why: has(why) ? t(why) : '' };
         const failedChat = m.code === 'chat_failed' && has('chat.failed.' + m.detail.reason) ? t(('chat.failed.' + m.detail.reason) as Key, vars) : null;
         const text = failedChat ?? (has(key) ? t(key, vars) : m.code);
@@ -318,7 +319,7 @@ function NodeCard({ node, act, openHistory, close, own, edit, script, reload, ad
       {script && reload && hasEntry(node) && script.status === 'confirmed' && <EntryEditor key={node.id + ':' + script.version?.id} node={node} script={script} done={reload} />}
       {node.own && <p className="text-xs text-pri">{t('own.inUse')}{node.own.prompt ? '：' + node.own.prompt : ''}</p>}
       {node.status === 'stale' && <p className="text-xs text-warn">{t('node.staleHint')}</p>}
-      {node.error && <p className="text-xs text-err">{node.error}</p>}
+      {node.error && <p className="text-xs text-err">{node.error === 'blocked' ? t('node.blocked') : node.error}</p>}
       {!busy && node.status !== 'waiting' && (
         <div className="mt-auto space-y-2">
           {made && <input className={cx(inputClass, 'h-8 py-1 text-xs')} placeholder={t('node.note')} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />}
@@ -397,6 +398,7 @@ function OwnModal({ node, close, done }: { node: Node; close: () => void; done: 
           <input type="checkbox" checked={exact} disabled={!words} onChange={(e) => setExact(e.target.checked)} />{t('own.exact')}
         </label>
         <p className="text-xs text-mute">{t(words ? 'own.hintMake' : 'own.hintAsIs')}</p>
+        <p className="text-xs text-mute">{t('own.people')}</p>
         {error && <p className="text-sm text-err">{error}</p>}
         <div className="flex flex-wrap gap-2">
           {words

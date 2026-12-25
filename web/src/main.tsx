@@ -1,12 +1,14 @@
-import { Clapperboard, Coins, Film, FolderOpen, Images, LayoutDashboard, LayoutTemplate, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Receipt, ScrollText, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
+import { Clapperboard, Coins, Film, FolderOpen, Images, LayoutDashboard, LayoutTemplate, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Receipt, ScrollText, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
 import { Account } from './account';
 import { ApiError, api, type Config, type Me } from './api';
+import { AGREED, Consent } from './consent';
 import { useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { Landing } from './pages/landing';
+import { LegalPage } from './pages/legal';
 import { ListPage, ProjectsPage } from './pages/list';
 import { CreditsPage, LibraryPage, TechniquesPage, TemplatesPage } from './pages/more';
 import { ProjectPage } from './pages/project';
@@ -33,6 +35,10 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
   const [fresh, setFresh] = useState(false);
   const [name, setName] = useState('');
   const [note, setNote] = useState('');
+  // A new account is made only by someone who agreed to the terms and said they are an adult.
+  const [agreed, setAgreed] = useState(false);
+  const held = fresh && !agreed;
+  const remember = () => { if (config.terms) localStorage.setItem(AGREED, config.terms); };
 
   const run = async (work: () => Promise<string | void>) => {
     if (busy) return;
@@ -61,6 +67,8 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
     if (!accounts) return;
     if (!email.trim() || !password) return t('app.enterBoth');
     if (password.length < 8) return t('app.shortPassword');
+    if (!agreed) return t('agree.need');
+    remember();
     const res = await fetch(`${accounts.url}/auth/v1/signup?redirect_to=${encodeURIComponent(location.origin + '/signin')}`, {
       method: 'POST', headers: { apikey: accounts.key, 'content-type': 'application/json' },
       body: JSON.stringify({ email: email.trim(), password, data: { display_name: name.trim() || email.trim().split('@')[0], account_type: 'customer' } }),
@@ -77,16 +85,18 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
 
   // The other two ways go out to the account system's own page and come back with a token after the "#".
   const leave = (provider: string) => {
-    if (!accounts) return;
+    if (!accounts || held) return;
+    if (fresh) remember();
     location.href = `${accounts.url}/auth/v1/authorize?provider=${encodeURIComponent(provider)}&redirect_to=${encodeURIComponent(location.origin + '/signin')}`;
   };
-  const other = 'flex h-10 w-full items-center justify-center gap-2.5 rounded-full border border-line bg-card text-sm text-ink transition hover:bg-soft';
+  const other = 'flex h-10 w-full items-center justify-center gap-2.5 rounded-full border border-line bg-card text-sm text-ink transition hover:bg-soft disabled:cursor-not-allowed disabled:opacity-50';
 
   return (
     <div className="mx-auto w-full max-w-sm py-2">
       {accounts && (
         <div className="mb-4 space-y-2">
-          <button type="button" className={other} onClick={() => leave('google')}>
+          {held && <p className="text-xs text-dim">{t('agree.need')}</p>}
+          <button type="button" className={other} disabled={held} onClick={() => leave('google')}>
             <svg viewBox="0 0 24 24" className="h-[18px] w-[18px]" aria-hidden>
               <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.4h6.5a5.5 5.5 0 0 1-2.4 3.6v3h3.9c2.300-2.100 3.500-5.200 3.500-8.700z" />
               <path fill="#34A853" d="M12 24c3.200 0 6-1.100 8-2.900l-3.900-3c-1.100.700-2.500 1.200-4.100 1.200-3.100 0-5.800-2.100-6.700-5H1.300v3.100A12 12 0 0 0 12 24z" />
@@ -95,7 +105,7 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
             </svg>
             {t('app.with', { name: 'Google' })}
           </button>
-          <button type="button" className={other} onClick={() => leave('custom:line')}>
+          <button type="button" className={other} disabled={held} onClick={() => leave('custom:line')}>
             <span aria-hidden className="flex h-[18px] w-[18px] items-center justify-center rounded-[5px] bg-[#06C755] text-[7px] font-bold leading-none text-white">LINE</span>
             {t('app.with', { name: 'LINE' })}
           </button>
@@ -108,7 +118,8 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
           {fresh && <input className={inputClass} autoComplete="nickname" maxLength={40} value={name} onChange={(e) => setName(e.target.value)} placeholder={t('app.name2')} aria-label={t('app.name2')} />}
           <input className={inputClass} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={t('app.email')} aria-label={t('app.email')} />
           <input className={inputClass} type="password" autoComplete={fresh ? 'new-password' : 'current-password'} value={password} onChange={(e) => setPassword(e.target.value)} placeholder={t('app.password')} aria-label={t('app.password')} />
-          <Button kind="primary" type="submit" className="w-full" disabled={busy}>{t(fresh ? 'app.signUp' : 'app.signIn')}</Button>
+          {fresh && <Consent checked={agreed} set={setAgreed} />}
+          <Button kind="primary" type="submit" className="w-full" disabled={busy || held}>{t(fresh ? 'app.signUp' : 'app.signIn')}</Button>
           <button type="button" onClick={() => { setFresh(!fresh); setError(''); setNote(''); }} className="block w-full text-center text-sm text-pri hover:underline">{t(fresh ? 'app.toSignIn' : 'app.toSignUp')}</button>
         </form>
       ) : !config.devLogin && <p className="text-sm text-dim">{t('err.no_accounts')}</p>}
@@ -149,6 +160,8 @@ function App() {
 
   const project = match('/p/:id', path);
   const langs = <LangMenu />;
+  // The terms and the privacy policy are open to everyone, signed in or not.
+  if (path === '/terms' || path === '/privacy') return <LegalPage kind={path === '/terms' ? 'terms' : 'privacy'} name={t('app.name')} langs={langs} />;
   // The front page is the site's first address for everyone; signed in, it leads on to the workspace.
   if (path === '/' && me.user) return <Landing name={t('app.name')} langs={langs} signed enter={() => navigate(me.level ? '/admin' : '/new')} />;
   // The people who run the service have no workspace: wherever they land, they are taken to the admin pages.
@@ -169,8 +182,11 @@ function App() {
       </>
     );
   }
+  // Nobody gets further before agreeing to the terms in force.
+  if (me.terms && me.agreed === false) return <AgreeFirst terms={me.terms} done={load} name={t('app.name')} langs={langs} />;
   return (
     <div className="flex h-full">
+      {me.suspended && <p role="alert" className="fixed inset-x-0 top-0 z-[60] bg-err px-4 py-2 text-center text-sm text-white">{t('err.suspended')}</p>}
       {/* A project's page is all canvas: no menu there. */}
       {!project && <Side me={me} config={config} path={path} reload={load} />}
       <main className="min-h-0 min-w-0 flex-1">
@@ -191,6 +207,37 @@ function App() {
 }
 
 /**
+ * Shown in place of the workspace to a signed-in person who has not agreed to the terms in force. Someone who
+ * ticked the box while making the account a moment ago is not asked twice: that is sent on by itself.
+ */
+function AgreeFirst({ terms, done, name, langs }: { terms: string; done: () => void; name: string; langs: ReactNode }) {
+  const { t, has } = useT();
+  const [agreed, setAgreed] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const already = localStorage.getItem(AGREED) === terms;
+  const send = useCallback(() => {
+    setBusy(true);
+    void api('/agree', { version: terms, terms: true, adult: true }).then(() => { localStorage.removeItem(AGREED); done(); }, (e) => { setError(errorText(e, t, has)); setBusy(false); });
+  }, [terms, done]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (already) send(); }, [already, send]);
+  if (already && !error) return null;
+  return (
+    <>
+      <Landing name={name} langs={langs} signed enter={() => undefined} />
+      <Modal title={t('agree.title')} close={() => void api('/session', undefined, 'DELETE').then(done)} closeLabel={t('app.signOut')} sticky>
+        <div className="mx-auto w-full max-w-sm space-y-4 py-2">
+          <p className="text-sm text-dim">{t('agree.lead')}</p>
+          <Consent checked={agreed} set={setAgreed} />
+          {error && <p className="text-sm text-err">{error}</p>}
+          <Button kind="primary" className="w-full" disabled={!agreed || busy} onClick={send}>{t('agree.go')}</Button>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+/**
  * The menu down the left side: where one can go, and at the foot the credits, the language and the way out.
  * It can be folded to a strip of icons.
  */
@@ -200,6 +247,7 @@ const ADMIN_MENU: { tab: string; icon: ReactNode; needs: string[] }[] = [
   { tab: 'users', icon: <Users size={17} />, needs: ['users'] },
   { tab: 'work', icon: <ListChecks size={17} />, needs: ['jobs', 'projects'] },
   { tab: 'works', icon: <Film size={17} />, needs: ['works'] },
+  { tab: 'blocks', icon: <ShieldAlert size={17} />, needs: ['blocks'] },
   { tab: 'spend', icon: <Receipt size={17} />, needs: ['spend'] },
   { tab: 'settings', icon: <SlidersHorizontal size={17} />, needs: ['settings'] },
   { tab: 'admins', icon: <ShieldCheck size={17} />, needs: ['admins'] },

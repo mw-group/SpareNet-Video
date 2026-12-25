@@ -11,7 +11,7 @@ import { Dashboard } from './dashboard';
 import { Table } from './table';
 import { Picture, ScriptText, TONE } from './project';
 
-const TABS = ['overview', 'users', 'work', 'works', 'settings', 'spend', 'admins', 'log'] as const;
+const TABS = ['overview', 'users', 'work', 'works', 'blocks', 'settings', 'spend', 'admins', 'log'] as const;
 const usd = (micro: number) => (micro / 1_000_000).toFixed(micro < 10_000_000 ? 3 : 2);
 /** The name of a kind of node without the place for a title. */
 const bare = (name: string) => name.replace(/^[\s・·]+|[\s・·]+$/g, '');
@@ -333,6 +333,34 @@ function Log() {
   );
 }
 
+interface BlockLine { id: number; user_id: string; email: string | null; project_id: string | null; project: string | null; gate: string; kind: string; note: string; excerpt: string; counts: number; at: string }
+interface StoppedLine { user_id: string; email: string | null; reason: string; by: string; at: string; blocks: number }
+/** What the content check stopped, and the accounts that were stopped because of it. */
+function Blocks() {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<{ strikes: number; blocks: BlockLine[]; suspended: StoppedLine[] }>('blocks');
+  const [fault, setFault] = useState('');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const restore = async (id: string) => { try { await api(`/admin/blocks/${id}/restore`, {}); setFault(''); } catch (e) { setFault(errorText(e, t, has)); } again(); };
+  const reason = (r: string) => (has('admin.stopped.' + r) ? t(('admin.stopped.' + r) as Key) : r);
+  return (
+    <>
+      <p className="mb-4 text-sm text-dim">{t('admin.blocksAbout', { n: data.strikes })}</p>
+      {fault && <p className="mb-3 text-sm text-err">{fault}</p>}
+      <H>{t('admin.stoppedTitle')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.email'), t('admin.reason'), t('admin.blockCount'), '']}
+        rows={data.suspended.map((s) => [when(s.at), <Link key="u" to={'/admin/users/' + s.user_id} className="hover:underline">{s.email ?? s.user_id}</Link>, reason(s.reason), s.blocks,
+          <Button key="r" size="sm" onClick={() => void restore(s.user_id)}>{t('admin.restore')}</Button>])} />
+      <H>{t('admin.blocks')}</H>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.email'), t('admin.gate'), t('admin.rule'), t('admin.detail'), t('admin.counts')]}
+        rows={data.blocks.map((b) => [when(b.at), <Link key="u" to={'/admin/users/' + b.user_id} className="hover:underline">{b.email ?? b.user_id}</Link>, t(('admin.gate.' + b.gate) as Key),
+          <Pill key="k" tone={b.kind === 'minor' ? 'err' : 'warn'}>{t(('admin.rule.' + b.kind) as Key)}</Pill>,
+          <span key="d" className="block max-w-xl text-xs text-dim"><span className="block">{b.note}</span>{b.excerpt && <span className="mt-1 block break-all text-mute">{b.excerpt}</span>}</span>,
+          b.counts ? t('admin.countsYes') : t('admin.countsNo')])} />
+    </>
+  );
+}
+
 export function AdminPage({ level, sees }: { level: 'super' | 'ops' | 'finance'; sees: string[] }) {
   const path = usePath();
   const place = useLocationKey();
@@ -351,6 +379,7 @@ export function AdminPage({ level, sees }: { level: 'super' | 'ops' | 'finance';
             {tab === 'users' && <Users />}
             {tab === 'work' && can('jobs', 'projects') && <Work />}
             {tab === 'works' && can('works') && <Works />}
+            {tab === 'blocks' && can('blocks') && <Blocks />}
             {tab === 'settings' && can('settings') && <SettingsTab />}
             {tab === 'spend' && can('spend') && <Spend />}
             {tab === 'admins' && can('admins') && <Admins />}

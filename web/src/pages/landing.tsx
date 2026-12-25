@@ -3,6 +3,7 @@ import { type ReactNode } from 'react';
 import { useT, type Lang } from '../i18n';
 import { STYLES } from '../styles';
 import { FILM_TECHNIQUES, SHOT_TECHNIQUES } from '../techniques';
+import { Link } from '../router';
 import { cx } from '../ui';
 import { Film, PromptBox, WorkCard, keep, useWorks } from './works';
 
@@ -237,8 +238,8 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
           <span className="flex items-center gap-2 text-sm font-semibold text-dim"><img src="/logo.webp" alt="" className="h-5 w-5" />{name}</span>
           <span>{s(TEXT.foot)}</span>
           <div className="flex-1" />
-          <span>{s(TEXT.terms)}</span>
-          <span>{s(TEXT.privacy)}</span>
+          <Link to="/terms" className="hover:text-ink">{s(TEXT.terms)}</Link>
+          <Link to="/privacy" className="hover:text-ink">{s(TEXT.privacy)}</Link>
         </div>
       </footer>
     </div>

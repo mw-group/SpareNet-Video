@@ -39,8 +39,10 @@ export interface Me { user: { id: string; email: string; name: string; avatar?: 
   /** For the people who run the service: their level and the parts of the admin pages it opens. */
   level?: 'super' | 'ops' | 'finance' | null; sees?: string[];
   /** A session of such a person was found, but they are not where they must be to use it. */
-  away?: boolean }
-export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; hd?: boolean; steps: string[]; chat: boolean; retake?: boolean }
+  away?: boolean;
+  /** The version of the terms in force, whether this user agreed to it, and whether the account was stopped by the content check. */
+  terms?: string | null; agreed?: boolean; suspended?: boolean }
+export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; hd?: boolean; steps: string[]; chat: boolean; retake?: boolean; terms?: string | null }
 /** Something the check of the script points out; `fix` is the one change that would settle it. */
 export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }
 /** A finished film its maker chose to show. */
