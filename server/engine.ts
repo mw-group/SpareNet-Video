@@ -8,6 +8,10 @@ import type { Db } from './db.ts';
 import { balanceOf, charge, hold, release, type Balance } from './ledger.ts';
 import { CAPABILITY, SCRIPT_KEY, STEPS, buildAsk, checkScript, expand, type Project, type Script, type Step, type Upstream } from './steps.ts';
 import { craftOk, review } from './craft.ts';
+import { CHECKABLE, isSuspended, recordBlock, type Guard, type Picture, type Verdict } from './guard.ts';
+
+/** The error a job carries when the content check stopped what a model made. The pages show their own words for it. */
+export const BLOCKED = 'blocked';
 
 export interface Files {
   put(file: MadeFile): Promise<string>;
@@ -27,6 +31,8 @@ export interface Env {
   see?: See;
   /** Proposes other ways to film one shot. Without it the pages do not offer them. */
   retake?: Retake;
+  /** The content check. Without it nothing is checked (tests, or a machine with no model connected at all). */
+  guard?: Guard;
   now?: () => Date;
   /** Kinds of work no model is connected for. What needs them is left out of a film instead of being faked. */
   absent?: Capability[];
@@ -93,6 +99,29 @@ const nodesOf = (env: Env, project: string) => env.db.all<NodeRow>('select * fro
 // In the order the links were made: for a node of the user's own that is the order of its reference pictures.
 const needsOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.on_id where d.node_id = ? order by d.rowid', node);
 const usersOf = (env: Env, node: string) => env.db.all<NodeRow>('select n.* from video_deps d join video_nodes n on n.id = d.node_id where d.on_id = ?', node);
+
+/** The words of a user pass the content check, or the request ends here. Nothing is checked without a guard. */
+export async function checkText(env: Env, user: string, project: string | null, text: string): Promise<void> {
+  if (!env.guard || text.trim().length < 2) return;
+  let verdict: Verdict;
+  // A check that cannot be made is not a pass: the request is turned down and can be sent again.
+  try { verdict = await env.guard.text(text); } catch (e) { console.error(e); throw new Problem('check_down', 503); }
+  if (verdict.ok) return;
+  await recordBlock(env.db, { user, project, gate: 'text', verdict, excerpt: text, at: at(env) });
+  throw new Problem('blocked', 422);
+}
+
+/** The same for a picture the user brings. */
+async function checkUpload(env: Env, user: string, project: string, picture: Picture): Promise<void> {
+  if (!env.guard) return;
+  let verdict: Verdict;
+  try { verdict = await env.guard.pictures([picture], 'upload'); } catch (e) { console.error(e); throw new Problem('check_down', 503); }
+  if (verdict.ok) return;
+  await recordBlock(env.db, { user, project, gate: 'upload', verdict, excerpt: '', at: at(env) });
+  throw new Problem('blocked', 422);
+}
+
+const bytesOf = (f: MadeFile): Uint8Array => f.encoding === 'base64' ? Uint8Array.from(atob(f.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(f.body);
 
 /** `more` is added under the idea as it is: lines the service itself writes for the script model, not counted against the idea's length. */
 export async function createProject(env: Env, user: string, input: { idea?: unknown; style?: unknown; aspect?: unknown; seconds?: unknown; quality?: unknown }, more = ''): Promise<string> {
@@ -550,6 +579,8 @@ export async function tick(env: Env): Promise<number> {
     const adapter = env.adapters[ask.capability];
 
     if (job.status === 'queued') {
+      // An account that was stopped starts nothing more: what waited is given back, not charged.
+      if (env.guard && (await isSuspended(env.db, job.user_id))) { await cancelJob(env, job.id); continue; }
       open += 1;
       if ((running.get(job.user_id) ?? 0) >= perUser) continue;
       let ticket: string;
@@ -578,6 +609,22 @@ export async function tick(env: Env): Promise<number> {
       const bad = checkScript(progress.made.data);
       if (bad) progress = { state: 'failed', error: 'bad_script: ' + bad };
     }
+    // What a model made is looked at before anyone sees it: a picture as it is, a clip by a few of its frames.
+    if (progress.state === 'done' && env.guard && (ask.capability === 'image' || ask.capability === 'video')) {
+      const shown = ask.capability === 'image' ? (progress.made.file ? [progress.made.file] : []) : progress.made.peek ?? [];
+      const pictures = shown.filter((f) => CHECKABLE.test(f.mime)).map((f) => ({ mime: f.mime, bytes: bytesOf(f) }));
+      try {
+        const verdict = pictures.length ? await env.guard.pictures(pictures, 'made') : null;
+        if (verdict && !verdict.ok) {
+          await recordBlock(env.db, { user: job.user_id, project: node.project_id, gate: 'made', verdict, excerpt: ask.prompt.slice(0, 300), at: at(env) });
+          progress = { state: 'failed', error: BLOCKED, refused: true };
+        }
+      } catch (e) {
+        // Not checked is not shown: the job counts as a failed try and is made again.
+        console.error(e);
+        progress = { state: 'failed', error: 'the content check could not be made' };
+      }
+    }
     touched.add(node.project_id + '\n' + node.step);
     if (progress.state === 'done') {
       await finish(env, job, node, progress.made);
@@ -586,7 +633,7 @@ export async function tick(env: Env): Promise<number> {
       await env.db.run(`update video_jobs set status = 'queued', external_id = null where id = ?`, job.id);
       await env.db.run(`update video_nodes set status = 'queued' where id = ?`, node.id);
     } else {
-      await fail(env, job, node, progress.refused ? 'refused: ' + progress.error : progress.error);
+      await fail(env, job, node, progress.error === BLOCKED ? BLOCKED : progress.refused ? 'refused: ' + progress.error : progress.error);
     }
     await settle(env, node.project_id);
   }
@@ -700,6 +747,8 @@ export async function ownPicture(env: Env, user: string, nodeId: string, input: 
   try { bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0)); } catch { throw new Problem('bad_picture'); }
   // The file must be what it says it is: nothing but a real picture is stored and served.
   if (bytes.length < 16 || !PICTURES[mime](bytes)) throw new Problem('bad_picture');
+  // A picture taken from the user's own library was checked when it came in or when it was made.
+  if (typeof input.from !== 'string') await checkUpload(env, user, project.id, { mime, bytes });
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 1000) : '';
   const file: MadeFile = { mime, encoding: 'base64', body: data };
 

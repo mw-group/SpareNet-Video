@@ -12,10 +12,11 @@ import { ANGLES, CUTS, HANDBOOK, MOVES, PURPOSES, SIZES } from './craft.ts';
 export interface ClaudeOptions { key: () => string; spend: Spend; model?: string; /** US cents one script costs the user. */ cents?: number }
 
 // US dollars per million tokens. Keep in step with the provider's price page.
-const PRICES: Record<string, { input: number; output: number }> = {
+export const PRICES: Record<string, { input: number; output: number }> = {
   'claude-opus-5-6': { input: 4, output: 20 },
   'claude-opus-5-5': { input: 4, output: 20 },
   'claude-sonnet-5-6': { input: 2, output: 10 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5 },
 };
 const MAX_TOKENS = 16000;
 

@@ -11,6 +11,8 @@ import { pictureSize } from './openai.ts';
 import { OverLimit, spendGuard } from './spend.ts';
 import { handle, type Deps } from './app.ts';
 import { tick } from './engine.ts';
+import { wordsOf } from './app.ts';
+import type { Guard, Verdict } from './guard.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
 import { STEPS, buildAsk, checkScript, expand, type Script } from './steps.ts';
@@ -576,12 +578,19 @@ test('the video server gets pictures, a graph on the 17k+5 frame grid, and gives
   assert.equal(a.price(ask), 700_000);
   const ticket = await a.submit(ask);
   assert.deepEqual(await a.poll(ticket), { state: 'running' });
+  // A clip that comes without the frames for the content check is not handed on.
   history.p1 = { status: { status_str: 'success', completed: true }, outputs: { save: { images: [{ filename: 'x.mp4', subfolder: 'video', type: 'output' }], animated: [true] } } };
-  assert.deepEqual(await a.poll(ticket), { state: 'done', made: { file: { mime: 'video/mp4', encoding: 'base64', body: btoa('\x01\x02\x03') } } });
+  assert.deepEqual(await a.poll(ticket), { state: 'failed', error: 'the clip came without frames to check' });
+  history.p1 = { status: { status_str: 'success', completed: true }, outputs: { save: { images: [{ filename: 'x.mp4', subfolder: 'video', type: 'output' }], animated: [true] }, look0: { images: [{ filename: 'f.png', subfolder: 'video', type: 'output' }] } } };
+  const frame = { mime: 'image/png', encoding: 'base64', body: btoa('\x01\x02\x03') };
+  assert.deepEqual(await a.poll(ticket), { state: 'done', made: { file: { mime: 'video/mp4', encoding: 'base64', body: btoa('\x01\x02\x03') }, peek: [frame] } });
   history.p1 = { status: { status_str: 'error', messages: [['execution_error', { exception_message: 'out of memory' }]] }, outputs: {} };
   assert.deepEqual(await a.poll(ticket), { state: 'failed', error: 'out of memory' });
   assert.equal(calls.filter((c) => c.startsWith('POST /upload/image')).length, 1);
   assert.equal(graphFor({ ...ask, seconds: 12 }, [], { megapixels: 0.4, steps: 20, models: {} as any, seed: 1 }).cond.inputs.length, 294);
+  const g = graphFor(ask, [], { megapixels: 0.4, steps: 20, models: {} as any, seed: 1 }) as Record<string, any>;
+  assert.deepEqual([0, 1, 2, 3].map((i) => g['peek' + i].inputs.batch_index), [15, 46, 77, 108]);
+  assert.equal(g.look3.class_type, 'SaveImage');
 });
 
 test('the canvas remembers where nodes were put, per project and only for its owner', async () => {
@@ -1486,4 +1495,159 @@ test('a project in the larger picture asks the video model for it, costs a multi
   assert.equal((await s.call('GET', '/api/admin/settings')).data.hd.times, 1.5);
   await s.signIn('m@dev.local');
   assert.equal((await s.call('GET', '/api/estimate?seconds=20&quality=hd')).data.cost - plain, clips / 2);
+});
+
+// ---------------------------------------------------------------------------------------------------
+// The terms and the content check.
+
+const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1];
+const PNG64 = Buffer.from(PNG_BYTES).toString('base64');
+
+/** A stand-in check: text is stopped by a word in it, pictures by what `pictures` says at the time. */
+function fakeGuard() {
+  const state = { texts: [] as string[], looked: [] as [number, string][], pictures: null as Verdict | null, down: false };
+  const ok: Verdict = { ok: true, kind: 'none', note: '' };
+  const guard: Guard = {
+    async text(t) {
+      if (state.down) throw new Error('no answer');
+      state.texts.push(t);
+      return /minor-word/.test(t) ? { ok: false, kind: 'minor', note: 'm' } : /bad-word/.test(t) ? { ok: false, kind: 'adult', note: 'a' } : ok;
+    },
+    async pictures(p, from) {
+      if (state.down) throw new Error('no answer');
+      state.looked.push([p.length, from]);
+      return state.pictures ?? ok;
+    },
+  };
+  return { guard, state };
+}
+
+test('nobody uses the service before agreeing to the terms and stating to be an adult', async () => {
+  const s = setup({}, { terms: 'v1', admins: ['boss@dev.local'] });
+  await s.signIn();
+  let me = (await s.call('GET', '/api/me')).data;
+  assert.deepEqual([me.terms, me.agreed], ['v1', false]);
+  assert.deepEqual([(await s.call('GET', '/api/projects')).status, (await s.call('GET', '/api/projects')).data.error], [403, 'agree_first']);
+  assert.equal((await s.call('POST', '/api/projects', { idea: 'a cat learns to fly' })).status, 403);
+  // Each part has to be said: the right version, the terms, being 18 or older.
+  for (const b of [{ version: 'v0', terms: true, adult: true }, { version: 'v1', terms: true }, { version: 'v1', adult: true }, {}]) assert.equal((await s.call('POST', '/api/agree', b)).status, 400);
+  assert.equal((await s.call('POST', '/api/agree', { version: 'v1', terms: true, adult: true })).status, 200);
+  me = (await s.call('GET', '/api/me')).data;
+  assert.equal(me.agreed, true);
+  assert.equal((await s.call('GET', '/api/projects')).status, 200);
+  assert.equal((await s.db.get<{ n: number }>('select count(*) n from video_agreed'))!.n, 1);
+  // Changed terms ask again.
+  s.deps.terms = 'v2';
+  assert.equal((await s.call('GET', '/api/projects')).status, 403);
+  // The people who run the service are not asked.
+  await s.signIn('boss@dev.local');
+  assert.equal((await s.call('GET', '/api/me')).data.agreed, true);
+  assert.equal((await s.call('GET', '/api/admin/users')).status, 200);
+});
+
+test('what a person wrote is told apart from ids, choices and file contents', () => {
+  assert.equal(wordsOf({ idea: ' a cat ', style: 'ink', seconds: 20, aspect: '16:9', auto: true }), 'a cat\nink');
+  assert.equal(wordsOf({ step: 'script' }), '');
+  assert.equal(wordsOf({ places: [{ id: '0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a', x: 1, y: 2 }] }), '');
+  assert.equal(wordsOf({ mime: 'image/png', data: 'AAAA', prompt: 'older' }), 'older');
+  assert.equal(wordsOf({ script: { title: 't', shots: [{ id: 'k1', size: 'wide', picture: 'p', lines: [{ who: 'c1', text: 'hello' }] }] } }), 't\np\nhello');
+});
+
+test('the content check stops words, uploads and results, and the third time stops the account', async () => {
+  const { guard, state } = fakeGuard();
+  const s = setup({}, { guard, admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 5000);
+
+  // Words: the idea of a new film.
+  let r = await s.call('POST', '/api/projects', { idea: 'a bad-word film' });
+  assert.deepEqual([r.status, r.data.error], [422, 'blocked']);
+  assert.equal((await s.call('GET', '/api/projects')).data.projects.length, 0);
+  // Without an answer from the check nothing goes through, and nothing is held against the user.
+  state.down = true;
+  r = await s.call('POST', '/api/projects', { idea: 'a cat learns to fly' });
+  assert.deepEqual([r.status, r.data.error], [503, 'check_down']);
+  state.down = false;
+
+  const id = await drive(s, 'characters');
+  const before = (await s.call('GET', '/api/me')).data.balance.balance;
+  let v = (await s.call('GET', '/api/projects/' + id)).data;
+  const design = v.nodes.find((n: any) => n.kind === 'character_design');
+  // Words on the way to a node: the change asked for.
+  r = await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'now with a bad-word' });
+  assert.equal(r.status, 422);
+  assert.ok(state.texts.includes('now with a bad-word'));
+  let rows = await s.db.all<any>('select user_id, project_id, gate, kind, excerpt from video_blocks order by id');
+  assert.deepEqual(rows.map((b) => [b.project_id, b.gate, b.kind]), [[null, 'text', 'adult'], [id, 'text', 'adult']]);
+  assert.equal(rows[1].excerpt, 'now with a bad-word');
+  assert.equal((await s.call('GET', '/api/me')).data.suspended, false);
+
+  // A picture the user brings.
+  state.pictures = { ok: false, kind: 'adult', note: 'p' };
+  r = await s.call('POST', `/api/nodes/${design.id}/own`, { mime: 'image/png', data: PNG64 });
+  assert.deepEqual([r.status, r.data.error], [422, 'blocked']);
+  assert.deepEqual(state.looked.at(-1), [1, 'upload']);
+  // That was the third: the account is stopped. It can look, and nothing else.
+  let me = (await s.call('GET', '/api/me')).data;
+  assert.equal(me.suspended, true);
+  assert.equal((await s.call('GET', '/api/projects/' + id)).status, 200);
+  r = await s.call('POST', `/api/nodes/${design.id}/run`, {});
+  assert.deepEqual([r.status, r.data.error], [403, 'suspended']);
+  assert.equal((await s.call('POST', '/api/projects', { idea: 'a cat learns to fly' })).status, 403);
+
+  // The people who run the service see it and can let the account work again.
+  const user = rows[0].user_id;
+  await s.signIn('boss@dev.local');
+  const seen = (await s.call('GET', '/api/admin/blocks')).data;
+  assert.deepEqual([seen.strikes, seen.blocks.length, seen.blocks[0].gate, seen.blocks[0].email], [3, 3, 'upload', 'a@dev.local']);
+  assert.deepEqual(seen.suspended.map((x: any) => [x.email, x.reason, x.by, x.blocks]), [['a@dev.local', 'strikes', 'system', 3]]);
+  assert.equal((await s.call('GET', '/api/admin/users')).data.users.find((u: any) => u.email === 'a@dev.local').suspended, 1);
+  assert.equal((await s.call('POST', `/api/admin/blocks/${user}/restore`, {})).status, 200);
+  assert.equal((await s.call('GET', '/api/admin/blocks')).data.suspended.length, 0);
+
+  // Back at work: a result that the check stops is not kept, is paid for, and counts anew from one.
+  await s.signIn('a@dev.local');
+  assert.equal((await s.call('GET', '/api/me')).data.suspended, false);
+  state.pictures = null;
+  const poll = s.deps.adapters.image.poll;
+  s.deps.adapters.image = { ...s.deps.adapters.image, poll: async (t) => { const p = await poll(t); return p.state === 'done' ? { state: 'done', made: { data: {}, file: { mime: 'image/png', encoding: 'base64', body: PNG64 } } } : p; } };
+  assert.equal((await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'older' })).status, 200);
+  await s.work();
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  let node = v.nodes.find((n: any) => n.id === design.id);
+  assert.equal(node.status, 'review');
+  assert.deepEqual(state.looked.at(-1), [1, 'made']);
+  const versions = (await s.call('GET', `/api/nodes/${design.id}/versions`)).data.versions.length;
+  state.pictures = { ok: false, kind: 'gore', note: 'g' };
+  const paid = (await s.call('GET', '/api/me')).data.balance.balance;
+  assert.equal((await s.call('POST', `/api/nodes/${design.id}/run`, { note: 'once more' })).status, 200);
+  await s.work();
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  node = v.nodes.find((n: any) => n.id === design.id);
+  assert.equal(node.error, 'blocked');
+  assert.equal((await s.call('GET', `/api/nodes/${design.id}/versions`)).data.versions.length, versions);
+  assert.ok((await s.call('GET', '/api/me')).data.balance.balance < paid, 'a stopped result is paid for');
+  assert.ok(before > paid);
+  rows = await s.db.all<any>('select gate, kind, counts from video_blocks order by id');
+  assert.deepEqual(rows.map((b) => [b.gate, b.kind, b.counts]), [['text', 'adult', 0], ['text', 'adult', 0], ['upload', 'adult', 0], ['made', 'gore', 1]]);
+  assert.equal((await s.call('GET', '/api/me')).data.suspended, false);
+});
+
+test('sexual content with minors stops the account at once, and what waited is given back', async () => {
+  const { guard } = fakeGuard();
+  const s = setup({}, { guard });
+  await s.signIn('a@dev.local', 5000);
+  const id = await drive(s, 'script');
+  const v = (await s.call('GET', '/api/projects/' + id)).data;
+  const designs = v.nodes.filter((n: any) => n.kind === 'character_design');
+  const start = (await s.call('GET', '/api/me')).data.balance;
+  assert.equal((await s.call('POST', `/api/nodes/${designs[0].id}/run`, {})).status, 200);
+  assert.ok((await s.call('GET', '/api/me')).data.balance.held > start.held);
+  const r = await s.call('POST', `/api/projects/${id}/chat`, { text: 'a minor-word scene' });
+  assert.equal(r.status, 422);
+  assert.equal((await s.call('GET', '/api/me')).data.suspended, true);
+  assert.deepEqual(await s.db.all('select reason, by from video_suspended'), [{ reason: 'minor', by: 'system' }]);
+  await s.work();
+  const after = (await s.call('GET', '/api/me')).data.balance;
+  assert.deepEqual([after.balance, after.held], [start.balance, start.held]);
+  assert.equal((await s.db.get<any>(`select error from video_jobs order by created_at desc limit 1`)).error, 'cancelled');
 });

@@ -241,3 +241,34 @@ create table if not exists video_payments (
   refunded integer not null default 0,
   created_at text not null
 );
+
+-- What the content check stopped: who tried, at which gate (text | upload | made), which rule, and the
+-- first words of the text when it was text. counts = 0 once the account was restored by hand.
+create table if not exists video_blocks (
+  id integer primary key autoincrement,
+  user_id text not null,
+  project_id text,
+  gate text not null,
+  kind text not null,
+  note text not null default '',
+  excerpt text not null default '',
+  counts integer not null default 1,
+  at text not null
+);
+create index if not exists video_blocks_user on video_blocks (user_id, counts);
+
+-- Accounts that may look but no longer make anything. reason: strikes | minor | a note by staff.
+create table if not exists video_suspended (
+  user_id text primary key,
+  reason text not null,
+  by text not null,
+  at text not null
+);
+
+-- Who agreed to which version of the terms, and when. Agreeing includes stating to be 18 or older.
+create table if not exists video_agreed (
+  user_id text not null,
+  version text not null,
+  at text not null,
+  primary key (user_id, version)
+);

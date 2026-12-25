@@ -15,7 +15,8 @@ import { claudePlanner, claudeRelook, claudeRetake, claudeSee, claudeText } from
 import { comfyVideo } from './comfy.ts';
 import { comfyCompose } from './comfy-compose.ts';
 import { ffmpegCompose } from './compose.ts';
-import { ACCOUNTS } from './config.ts';
+import { ACCOUNTS, TERMS_VERSION } from './config.ts';
+import { claudeGuard, type Guard } from './guard.ts';
 import { tick, type Planner, type Relook, type Retake, type See } from './engine.ts';
 import { localFiles } from './files.ts';
 import { openLocal } from './local.ts';
@@ -45,7 +46,7 @@ function keyIn(file: string): () => string {
  *   VIDEO_ADMIN_IPS=1.2.3.4    where those people must come from (anywhere when not set)
  * Which of the models a kind of work goes to can be switched in the admin pages; the stand-in is always one of the choices.
  */
-function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner; relook: Relook; see?: See; retake: Retake; choices: Partial<Record<Capability, Record<string, Adapter>>>; spend: Spend; admins: string[] } {
+function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof localFiles>, here: string): { adapters: Adapters; planner: Planner; relook: Relook; see?: See; guard?: Guard; retake: Retake; choices: Partial<Record<Capability, Record<string, Adapter>>>; spend: Spend; admins: string[] } {
   const env = resolve(here, '..', '.env');
   if (existsSync(env)) process.loadEnvFile(env);
   const e = process.env;
@@ -61,6 +62,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   let relook: Relook = async (input) => `${input.look} (${input.change})`;
   // Reading a picture needs a real model; without one the script's words are left as they are.
   let see: See | undefined;
+  let guard: Guard | undefined;
   // The stand-in for the chat box: it proposes to make the script again with the sentence as the change.
   // The stand-in for other ways to film a shot: three fixed ones.
   let retake: Retake = async () => [
@@ -75,6 +77,8 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
     planner = claudePlanner(claude);
     relook = claudeRelook(claude);
     see = claudeSee(claude);
+    // The content check runs on a small model of its own, whatever the text model is.
+    guard = claudeGuard({ key: claude.key, spend, model: e.VIDEO_GUARD_MODEL });
     retake = claudeRetake(claude);
   }
   if (limit > 0 && e.VIDEO_IMAGE === 'openai') {
@@ -107,7 +111,7 @@ function realOrFake(db: ReturnType<typeof openLocal>, files: ReturnType<typeof l
   const admins = (e.VIDEO_ADMINS ?? 'admin@dev.local').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
   // Once anything real is connected, nothing is faked any more: a kind of work without a model is simply not done.
   const absent = using.length ? CAPABILITIES.filter((c) => !choices[c]) : [];
-  return { adapters, planner, relook, see, retake, choices, spend, admins, absent };
+  return { adapters, planner, relook, see, guard, retake, choices, spend, admins, absent };
 }
 
 export async function devApi(file?: string) {
@@ -116,8 +120,8 @@ export async function devApi(file?: string) {
   if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
   const db = openLocal(path);
   const files = localFiles(db);
-  const { adapters, planner, relook, see, retake, choices, spend, admins, absent } = realOrFake(db, files, here);
-  const deps: Deps = { db, adapters, planner, relook, see, retake, choices, spend, admins, absent, adminIps: (process.env.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean), files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
+  const { adapters, planner, relook, see, guard, retake, choices, spend, admins, absent } = realOrFake(db, files, here);
+  const deps: Deps = { db, adapters, planner, relook, see, guard, terms: TERMS_VERSION, retake, choices, spend, admins, absent, adminIps: (process.env.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean), files, devLogin: true, accounts: ACCOUNTS, verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key) };
 
   // Top-up in development: a Stripe key file (a test-mode key) turns it on. Stripe cannot reach this machine,
   // so a payment is put in when the user comes back from the payment page; the signing secret is optional.

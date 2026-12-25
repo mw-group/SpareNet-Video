@@ -8,7 +8,8 @@ import type { Deps } from './app.ts';
 import { claudePlanner, claudeRelook, claudeRetake, claudeSee, claudeText } from './claude.ts';
 import { comfyVideo } from './comfy.ts';
 import { comfyCompose } from './comfy-compose.ts';
-import { ACCOUNTS } from './config.ts';
+import { ACCOUNTS, TERMS_VERSION } from './config.ts';
+import { claudeGuard } from './guard.ts';
 import type { Db } from './db.ts';
 import type { Files } from './engine.ts';
 import { openaiImage } from './openai.ts';
@@ -19,6 +20,7 @@ export interface Settings {
   ANTHROPIC_API_KEY?: string;
   OPENAI_API_KEY?: string;
   VIDEO_TEXT_MODEL?: string;
+  VIDEO_GUARD_MODEL?: string;
   VIDEO_IMAGE_MODEL?: string;
   /** Address of the ComfyUI server, and the token of the gate in front of it. */
   VIDEO_COMFY_URL?: string;
@@ -49,6 +51,7 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
     db, adapters, files, choices, spend,
     relook: async (input) => `${input.look} (${input.change})`,
     accounts: ACCOUNTS,
+    terms: TERMS_VERSION,
     verifyAccount: supabaseAccounts(ACCOUNTS.url, ACCOUNTS.key),
     admins: (s.VIDEO_ADMINS ?? '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean),
     adminIps: (s.VIDEO_ADMIN_IPS ?? '').split(',').map((a) => a.trim()).filter(Boolean),
@@ -70,6 +73,7 @@ export function hosted(db: Db, files: Files, s: Settings): Deps {
     deps.planner = claudePlanner(claude);
     deps.relook = claudeRelook(claude);
     deps.see = claudeSee(claude);
+    deps.guard = claudeGuard({ key: () => key, spend, model: s.VIDEO_GUARD_MODEL });
     deps.retake = claudeRetake(claude);
   }
   if (limit > 0 && s.OPENAI_API_KEY) {

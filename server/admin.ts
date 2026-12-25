@@ -8,6 +8,7 @@ import { HD_TIMES, PER_SECOND, Problem, cancelJob, hdTimes, viewAny } from './en
 import { adjust, balanceOf } from './ledger.ts';
 import { CAPABILITY } from './steps.ts';
 import { setWorkState, works } from './works.ts';
+import { STRIKES, restore, suspend } from './guard.ts';
 
 
 /** The model's own price for one piece of a kind (one second for the kinds priced by the second). */
@@ -50,6 +51,7 @@ const MAY: Record<string, { read: Level[]; write: Level[] }> = {
   projects: { read: ['super', 'ops'], write: [] },
   jobs: { read: ['super', 'ops'], write: ['super', 'ops'] },
   works: { read: ['super', 'ops'], write: ['super', 'ops'] },
+  blocks: { read: ['super', 'ops'], write: ['super', 'ops'] },
   spend: { read: ['super', 'finance'], write: [] },
   settings: { read: ['super'], write: [] },
   prices: { read: [], write: ['super'] },
@@ -149,11 +151,33 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
   if (get && path === 'works') return { works: await works(db, true) };
   if (post && (m = path.match(/^works\/([0-9a-f-]{36})$/))) { await setWorkState(db, m[1], body.state, now.toISOString()); return { ok: true }; }
 
+  // What the content check stopped, and the accounts stopped because of it.
+  if (get && path === 'blocks') {
+    return {
+      strikes: STRIKES,
+      blocks: await db.all(`select b.id, b.user_id, u.email, b.project_id, p.title project, b.gate, b.kind, b.note, b.excerpt, b.counts, b.at
+        from video_blocks b left join video_users u on u.id = b.user_id left join video_projects p on p.id = b.project_id order by b.id desc limit 500`),
+      suspended: await db.all(`select s.user_id, u.email, s.reason, s.by, s.at, (select count(*) from video_blocks b where b.user_id = s.user_id) blocks
+        from video_suspended s left join video_users u on u.id = s.user_id order by s.at desc`),
+    };
+  }
+  if (post && (m = path.match(/^blocks\/([\w.:@-]{1,80})\/(restore|suspend)$/))) {
+    if (!(await db.get('select 1 x from video_users where id = ?', m[1]))) throw new Problem('not_found', 404);
+    if (m[2] === 'restore') await restore(db, m[1]);
+    else {
+      const note = typeof body.note === 'string' ? body.note.trim().slice(0, 200) : '';
+      if (note.length < 2) throw new Problem('bad_note');
+      await suspend(db, m[1], note, who.email, now.toISOString());
+    }
+    return { ok: true };
+  }
+
   if (get && path === 'users') {
     return { users: await db.all(`select u.id, u.email, u.name, u.created_at,
         (select count(*) from video_projects p where p.user_id = u.id) projects,
         (select coalesce(sum(amount), 0) from video_ledger l where l.user_id = u.id) balance,
-        (select coalesce(sum(held), 0) from video_ledger l where l.user_id = u.id) held
+        (select coalesce(sum(held), 0) from video_ledger l where l.user_id = u.id) held,
+        (select count(*) from video_suspended s where s.user_id = u.id) suspended
       from video_users u order by u.created_at desc limit 500`) };
   }
   if ((m = path.match(/^users\/([\w.:@-]{1,80})(\/credits)?$/))) {

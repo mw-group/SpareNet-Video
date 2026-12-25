@@ -5,3 +5,6 @@ export const ACCOUNTS = {
   url: 'https://ltoyrvinmkvoycekggim.supabase.co',
   key: 'sb_publishable_KK_q03RTdr2VS93XofAPIw_6dYPFSbq',
 };
+
+/** The version of the terms of use and the privacy policy: the day they were last changed. A new value asks every user to agree again. */
+export const TERMS_VERSION = '2026-12-25';

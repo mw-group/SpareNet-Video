@@ -51,6 +51,10 @@ test('hosted: a film goes through every step on D1 and R2, and the queue wakes o
   const me = await (await p.call('GET', '/api/me')).json() as { user: { email: string } };
   assert.equal(me.user.email, 'a@example.com');
 
+  // Online nobody starts before agreeing to the terms.
+  const terms = (await (await p.call('GET', '/api/me')).json() as { terms: string }).terms;
+  assert.equal((await p.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 10 })).status, 403);
+  assert.equal((await p.call('POST', '/api/agree', { version: terms, terms: true, adult: true })).status, 200);
   const made = await (await p.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 10 })).json() as { id: string };
   assert.ok(made.id);
   assert.notEqual(p.alarmAt(), null, 'creating a project wakes the queue');

@@ -7,7 +7,8 @@ import { admin, levelOf, sees } from './admin.ts';
 import { blueprint, works } from './works.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
-import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, type Env } from './engine.ts';
+import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, checkText, type Env } from './engine.ts';
+import { isSuspended } from './guard.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
 import { StripeProblem, TOPUP_MAX, TOPUP_MIN, confirmTopUp, startTopUp, stripeHook, type Stripe } from './stripe.ts';
@@ -17,6 +18,8 @@ export interface Deps extends Env {
   verifyAccount?: (token: string) => Promise<{ id: string; email: string; name: string; by?: string } | null>;
   /** Address and publishable key of the account system, handed to the browser so it can show the sign-in form. */
   accounts?: { url: string; key: string };
+  /** The version of the terms a user must have agreed to before using the service. Missing: nobody is asked. */
+  terms?: string;
   /** Development only: sign in by e-mail alone and add test money. Never set in production. */
   devLogin?: boolean;
   /** E-mail addresses of the people who run the service. Only they reach /api/admin/. */
@@ -59,6 +62,17 @@ const SESSION_DAYS = 30;
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+
+/** Fields of a request that are choices from a fixed list, ids or file contents: not words a person wrote. */
+const NOT_WORDS = new Set(['id', 'step', 'kind', 'version', 'from', 'like', 'aspect', 'quality', 'mime', 'data', 'op', 'what', 'which', 'after', 'size', 'angle', 'move', 'cut', 'purpose', 'scene', 'who', 'state']);
+
+/** Everything in a request that a person wrote in words, one piece per line. */
+export function wordsOf(value: unknown, key = ''): string {
+  if (typeof value === 'string') return NOT_WORDS.has(key) || /^[0-9a-f-]{36}$/.test(value) ? '' : value.trim();
+  if (Array.isArray(value)) return value.map((v) => wordsOf(v, key)).filter(Boolean).join('\n');
+  if (value && typeof value === 'object') return Object.entries(value).map(([k, v]) => wordsOf(v, k)).filter(Boolean).join('\n');
+  return '';
+}
 
 function cookieOf(req: Request): string {
   const m = (req.headers.get('cookie') ?? '').match(new RegExp(`(?:^|; )${COOKIE}=([^;]+)`));
@@ -104,7 +118,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   const path = url.pathname.replace(/\/+$/, '');
   const post = req.method === 'POST';
   const get = req.method === 'GET';
-  const body = async () => { try { return (await req.json()) as Record<string, unknown>; } catch { return {}; } };
+  // The body is read once and handed to whoever asks: the content check reads it before the route does.
+  let read: Promise<Record<string, unknown>> | null = null;
+  const body = () => (read ??= (async () => { try { return (await req.json()) as Record<string, unknown>; } catch { return {}; } })());
   let m: RegExpMatchArray | null;
 
   // The films shown to everyone, signed in or not.
@@ -128,7 +144,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return new Response(f.bytes as BodyInit, { headers });
   }
 
-  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, hd: !!deps.adapters.video.hd, steps: STEPS.filter((s) => s !== 'sound' || !deps.absent?.includes('sound')), chat: !!deps.planner, retake: !!deps.retake });
+  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, terms: deps.terms ?? null, hd: !!deps.adapters.video.hd, steps: STEPS.filter((s) => s !== 'sound' || !deps.absent?.includes('sound')), chat: !!deps.planner, retake: !!deps.retake });
 
   // Stripe reports payments and refunds here. It carries no session; its signature is what is checked.
   if (post && path === '/api/stripe/hook') return deps.stripe ? stripeHook(deps.stripe, db, req, now) : json({ error: 'not_found' }, 404);
@@ -161,9 +177,23 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   const user = level && !fromOffice ? null : signed;
   if (get && path === '/api/me') {
     if (!user) return json({ user: null, balance: null, away: !!signed });
-    return json({ user, balance: level ? null : await balanceOf(db, user.id), admin: !!level, level, sees: level ? sees(level) : [], pay: !!deps.stripe });
+    const agreed = !deps.terms || !!level || !!(await db.get('select 1 x from video_agreed where user_id = ? and version = ?', user.id, deps.terms));
+    return json({ user, balance: level ? null : await balanceOf(db, user.id), admin: !!level, level, sees: level ? sees(level) : [], pay: !!deps.stripe, terms: deps.terms ?? null, agreed, suspended: !level && (await isSuspended(db, user.id)) });
   }
   if (!user) throw new Problem('sign_in', 401);
+
+  // Nobody uses the service before agreeing to its terms, which includes stating to be 18 or older.
+  if (deps.terms && !level) {
+    if (post && path === '/api/agree') {
+      const b = await body();
+      if (b.version !== deps.terms || b.terms !== true || b.adult !== true) throw new Problem('bad_request');
+      await db.run('insert into video_agreed (user_id, version, at) values (?, ?, ?) on conflict(user_id, version) do nothing', user.id, deps.terms, now.toISOString());
+      return json({ ok: true });
+    }
+    if (!(await db.get('select 1 x from video_agreed where user_id = ? and version = ?', user.id, deps.terms))) throw new Problem('agree_first', 403);
+  }
+  // An account stopped by the content check can still look at what it has, and nothing else.
+  if (!get && !level && (await isSuspended(db, user.id))) throw new Problem('suspended', 403);
   if (get && path === '/api/credits') return json(await credits(db, user.id));
   if (get && path === '/api/library') return json({ items: await library(db, user.id) });
 
@@ -238,6 +268,15 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
   // The people who run the service do not make films with that account: it manages, nothing else.
   if (level) throw new Problem('admin_manages', 403);
+
+  // Whatever a user writes for a film is checked before anything is done with it.
+  if (post && deps.guard && (m = path.match(/^\/api\/(projects|nodes)(?:\/([0-9a-f-]{36}))?/))) {
+    const words = wordsOf(await body());
+    if (words) {
+      const project = !m[2] ? null : m[1] === 'projects' ? m[2] : (await db.get<{ project_id: string }>('select project_id from video_nodes where id = ?', m[2]))?.project_id ?? null;
+      await checkText(deps, user.id, project, words);
+    }
+  }
 
   if (get && path === '/api/projects') return json({ projects: await listProjects(deps, user.id) });
   if (get && path === '/api/estimate') return json({ cost: await estimate(deps, Number(url.searchParams.get('seconds')), url.searchParams.get('quality')) });

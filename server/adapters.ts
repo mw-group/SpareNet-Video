@@ -23,7 +23,8 @@ export interface Ask {
 }
 
 export interface MadeFile { mime: string; encoding: 'utf8' | 'base64'; body: string }
-export interface Made { data?: unknown; file?: MadeFile }
+/** `peek` are a few frames of a clip, handed along so that the clip can be looked at without decoding it. They are never stored. */
+export interface Made { data?: unknown; file?: MadeFile; peek?: MadeFile[] }
 
 export type Progress =
   | { state: 'running' }

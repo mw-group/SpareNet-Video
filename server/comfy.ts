@@ -50,6 +50,21 @@ export function sizeFor(aspect: string | undefined, megapixels: number): { width
   return { width: snap(height * ratio), height: snap(height) };
 }
 
+/** How many frames of a clip are handed to the content check. */
+export const PEEKS = 4;
+
+/** Nodes that save a few frames of the clip, spread over its length and at half size, next to the clip itself. */
+function peekNodes(frames: number): Record<string, unknown> {
+  const nodes: Record<string, unknown> = {};
+  for (let i = 0; i < PEEKS; i++) {
+    const at = Math.min(frames - 1, Math.floor(((i * 2 + 1) * frames) / (PEEKS * 2)));
+    nodes['peek' + i] = { class_type: 'ImageFromBatch', inputs: { image: ['frames', 0], batch_index: at, length: 1 } };
+    nodes['small' + i] = { class_type: 'ImageScaleBy', inputs: { image: ['peek' + i, 0], upscale_method: 'area', scale_by: 0.5 } };
+    nodes['look' + i] = { class_type: 'SaveImage', inputs: { images: ['small' + i, 0], filename_prefix: 'video/check' } };
+  }
+  return nodes;
+}
+
 /** The node graph for one clip, in the form ComfyUI's /prompt takes. `pictures` are names of uploaded files. */
 export function graphFor(ask: Ask, pictures: string[], o: { megapixels: number; steps: number; models: typeof MODELS; seed: number }) {
   const { width, height } = sizeFor(ask.aspect, o.megapixels);
@@ -78,6 +93,7 @@ export function graphFor(ask: Ask, pictures: string[], o: { megapixels: number; 
     sound: { class_type: 'VAEDecodeAudio', inputs: { samples: ['sample', 0], vae: ['avae', 0] } },
     clipOut: { class_type: 'CreateVideo', inputs: { images: ['frames', 0], audio: ['sound', 0], fps: FPS, bit_depth: 8 } },
     save: { class_type: 'SaveVideo', inputs: { video: ['clipOut', 0], filename_prefix: 'video/service', format: 'mp4', codec: 'h264' } },
+    ...peekNodes(framesFor(ask.seconds ?? 5)),
   };
 }
 
@@ -126,7 +142,14 @@ export async function comfyPoll(base: string, go: typeof fetch, ticket: string):
   const clip = await go(`${base}/view?filename=${encodeURIComponent(made.filename)}&subfolder=${encodeURIComponent(made.subfolder)}&type=${encodeURIComponent(made.type)}`);
   if (!clip.ok) return { state: 'failed', error: `the clip could not be fetched (${clip.status})` };
   const bytes = new Uint8Array(await clip.arrayBuffer());
-  return { state: 'done', ...(made.metadata?.duration ? { seconds: made.metadata.duration } : {}), made: { file: { mime: made.filename.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4', encoding: 'base64', body: toBase64(bytes) } } };
+  // The frames saved for the content check, when the graph asked for them. A frame that cannot be fetched fails the job: unchecked is not shown.
+  const peek: { mime: string; encoding: 'base64'; body: string }[] = [];
+  for (const f of Object.values(entry.outputs ?? {}).flatMap((o) => Object.values(o).flat()).filter((f) => f && typeof f.filename === 'string' && f.type === 'output' && /\.png$/i.test(f.filename))) {
+    const got = await go(`${base}/view?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder)}&type=${encodeURIComponent(f.type)}`);
+    if (!got.ok) return { state: 'failed', error: `a frame of the clip could not be fetched (${got.status})` };
+    peek.push({ mime: 'image/png', encoding: 'base64', body: toBase64(new Uint8Array(await got.arrayBuffer())) });
+  }
+  return { state: 'done', ...(made.metadata?.duration ? { seconds: made.metadata.duration } : {}), made: { file: { mime: made.filename.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4', encoding: 'base64', body: toBase64(bytes) }, ...(peek.length ? { peek } : {}) } };
 }
 
 /** Puts a file into the ComfyUI server's input folder and returns the name its loader nodes know it by. */
@@ -172,6 +195,11 @@ export function comfyVideo(options: ComfyOptions): Adapter {
       return comfyQueue(base, go, graphFor(ask, pictures, { ...settings, ...(ask.quality === 'hd' ? { megapixels: options.hdMegapixels ?? HD_MEGAPIXELS } : {}), seed }));
     },
 
-    poll: (ticket) => comfyPoll(base, go, ticket),
+    async poll(ticket) {
+      const p = await comfyPoll(base, go, ticket);
+      // The graph always saves frames for the content check: a clip that comes without them is not handed on.
+      if (p.state === 'done' && !p.made.peek?.length) return { state: 'failed', error: 'the clip came without frames to check' };
+      return p;
+    },
   };
 }
