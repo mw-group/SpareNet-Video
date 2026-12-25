@@ -46,6 +46,7 @@ const TEXT = {
   foot: w('メールアドレス、Google、LINE で登録できます。', '可以用邮箱、Google 或 LINE 注册。', 'Sign up with e-mail, Google or LINE.'),
   terms: w('利用規約', '使用条款', 'Terms'),
   privacy: w('プライバシー', '隐私政策', 'Privacy'),
+  tokushoho: w('特定商取引法に基づく表記', '特定商业交易法标示', 'Legal notice'),
 };
 
 const STEPS: { name: W; text: W; picture?: string; film?: string }[] = [
@@ -240,6 +241,7 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
           <div className="flex-1" />
           <Link to="/terms" className="hover:text-ink">{s(TEXT.terms)}</Link>
           <Link to="/privacy" className="hover:text-ink">{s(TEXT.privacy)}</Link>
+          <Link to="/tokushoho" className="hover:text-ink">{s(TEXT.tokushoho)}</Link>
         </div>
       </footer>
     </div>

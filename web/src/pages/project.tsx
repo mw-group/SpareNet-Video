@@ -123,6 +123,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
 
       <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
         <Log messages={view.messages} stepName={stepName} settle={(m, what) => act(`/projects/${id}/plans/${m}/${what}`)} retry={chat ? (text) => act(`/projects/${id}/chat`, { text }) : undefined} />
+        {!!view.down?.length && <p role="status" className="border-t border-line bg-warn/10 px-3 py-2 text-xs text-ink">{t('down.waiting')}</p>}
         {view.auto.on && !busyNow && <p className="border-t border-line bg-pri-s px-3 py-2 text-xs text-dim">{t('auto.next')}</p>}
         {(view.refresh.count > 0 || view.refresh.running > 0) && !view.auto.on && (
           <div className="border-t border-line bg-warn/5 p-3 text-sm">

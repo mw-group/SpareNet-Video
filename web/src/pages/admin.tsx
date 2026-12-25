@@ -1,6 +1,7 @@
 // The pages for the people who run the service: who uses it, what is being made, what failed, what it
 // cost, and the prices. The server answers these calls only for an address on its admin list.
 
+import { ArrowDown, ArrowUp } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { DOLLAR, api, money, type ProjectView, type Work as ShownWork } from '../api';
 import { useT, type Key, type T } from '../i18n';
@@ -11,7 +12,7 @@ import { Dashboard } from './dashboard';
 import { Table } from './table';
 import { Picture, ScriptText, TONE } from './project';
 
-const TABS = ['overview', 'users', 'work', 'works', 'blocks', 'settings', 'spend', 'admins', 'log'] as const;
+const TABS = ['overview', 'users', 'work', 'works', 'blocks', 'payments', 'spend', 'models', 'settings', 'site', 'admins', 'log'] as const;
 const usd = (micro: number) => (micro / 1_000_000).toFixed(micro < 10_000_000 ? 3 : 2);
 /** The name of a kind of node without the place for a title. */
 const bare = (name: string) => name.replace(/^[\s・·]+|[\s・·]+$/g, '');
@@ -53,6 +54,16 @@ function Works() {
   const [fault, setFault] = useState('');
   if (!data) return <p className="text-sm text-err">{error}</p>;
   const set = async (id: string, state: string) => { try { await api('/admin/works/' + id, { state }); setFault(''); } catch (e) { setFault(errorText(e, t, has)); } again(); };
+  // The shown films in the order of the public pages; moving one swaps it with its neighbour.
+  const shown = data.works.filter((k) => k.state === 'shown').map((k) => k.id);
+  const move = async (id: string, by: number) => {
+    const at = shown.indexOf(id), to = at + by;
+    if (at < 0 || to < 0 || to >= shown.length) return;
+    const ids = [...shown];
+    [ids[at], ids[to]] = [ids[to]!, ids[at]!];
+    try { await api('/admin/works/order', { ids }); setFault(''); } catch (e) { setFault(errorText(e, t, has)); }
+    again();
+  };
   return (
     <>
       <p className="mb-4 text-sm text-dim">{t('admin.worksAbout')}</p>
@@ -68,7 +79,11 @@ function Works() {
               <p className="mt-1 truncate text-xs text-mute">{k.seconds}s · {k.aspect} · {k.style}</p>
               <div className="mt-3 flex gap-2">
                 {k.state === 'shown'
-                  ? <Button size="sm" onClick={() => void set(k.id, 'none')}>{t('admin.worksHide')}</Button>
+                  ? <>
+                      <Button size="sm" onClick={() => void set(k.id, 'none')}>{t('admin.worksHide')}</Button>
+                      <Button size="sm" disabled={shown.indexOf(k.id) === 0} onClick={() => void move(k.id, -1)} aria-label={t('admin.worksEarlier')} title={t('admin.worksEarlier')}><ArrowUp size={14} /></Button>
+                      <Button size="sm" disabled={shown.indexOf(k.id) === shown.length - 1} onClick={() => void move(k.id, 1)} aria-label={t('admin.worksLater')} title={t('admin.worksLater')}><ArrowDown size={14} /></Button>
+                    </>
                   : <Button size="sm" kind="primary" onClick={() => void set(k.id, 'shown')}>{t('admin.worksShow')}</Button>}
                 <Link to={'/admin/projects/' + k.id} className="ml-auto self-center text-xs text-dim hover:text-ink">{t('admin.worksOpen')}</Link>
               </div>
@@ -91,18 +106,25 @@ function Users() {
 }
 
 interface LedgerLine { id: number; kind: string; amount: number; held: number; note: string; created_at: string; node_kind: string | null; node_title: string | null; project: string | null }
-function User({ id, pays }: { id: string; pays: boolean }) {
+function User({ id, pays, guards }: { id: string; pays: boolean; guards: boolean }) {
   const { t, has } = useT();
-  const { data, error, again } = useLoad<{ user: UserLine; balance: { balance: number; held: number; free: number }; ledger: LedgerLine[] }>('users/' + encodeURIComponent(id));
+  const { data, error, again } = useLoad<{ user: UserLine; balance: { balance: number; held: number; free: number }; suspended: { reason: string; by: string; at: string } | null; ledger: LedgerLine[] }>('users/' + encodeURIComponent(id));
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
   const [problem, setProblem] = useState('');
+  const [why, setWhy] = useState('');
   if (!data) return <p className="text-sm text-err">{error}</p>;
   const apply = async () => {
     setProblem('');
     try { await api(`/admin/users/${encodeURIComponent(id)}/credits`, { amount: Math.round(Number(amount) * DOLLAR), note }); setAmount(''); setNote(''); again(); } catch (e) { setProblem(errorText(e, t, has)); }
   };
   const signed = (n: number) => (n > 0 ? '+' : '') + money(n);
+  const stop = async (on: boolean) => {
+    setProblem('');
+    try { await api(`/admin/blocks/${encodeURIComponent(id)}/${on ? 'suspend' : 'restore'}`, on ? { note: why } : {}); setWhy(''); } catch (e) { setProblem(errorText(e, t, has)); }
+    again();
+  };
+  const reason = (r: string) => (has('admin.stopped.' + r) ? t(('admin.stopped.' + r) as Key) : r);
   return (
     <>
       <Link to="/admin?tab=users" className="text-xs text-mute hover:text-ink">← {t('admin.users')}</Link>
@@ -112,6 +134,23 @@ function User({ id, pays }: { id: string; pays: boolean }) {
         <Tile label={t('admin.held')} value={money(data.balance.held)} />
         <Tile label={t('admin.free')} value={money(data.balance.free)} />
       </div>
+      <H>{t('admin.account')}</H>
+      {data.suspended ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Pill tone="err">{t('admin.stoppedNow')}</Pill>
+          <span className="text-dim">{reason(data.suspended.reason)} · {data.suspended.by} · {when(data.suspended.at)}</span>
+          {guards && <Button size="sm" onClick={() => void stop(false)}>{t('admin.restore')}</Button>}
+        </div>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); void stop(true); }} className="flex flex-wrap items-center gap-2 text-sm">
+          <Pill tone="ok">{t('admin.activeNow')}</Pill>
+          {guards && <>
+            <input className={cx(inputClass, 'w-72')} value={why} onChange={(e) => setWhy(e.target.value)} maxLength={200} placeholder={t('admin.stopWhy')} aria-label={t('admin.stopWhy')} />
+            <Button type="submit" disabled={why.trim().length < 2}>{t('admin.stop')}</Button>
+          </>}
+        </form>
+      )}
+      {!pays && problem && <p className="mt-2 text-sm text-err">{problem}</p>}
       {pays && <>
       <H>{t('admin.adjust')}</H>
       <form onSubmit={(e) => { e.preventDefault(); void apply(); }} className="flex flex-wrap items-center gap-2">
@@ -145,6 +184,7 @@ function Work() {
   // Jobs move by themselves, so the list is asked for again every few seconds.
   useEffect(() => { const timer = setInterval(jobs.again, 3000); return () => clearInterval(timer); }, [jobs.again]);
   const cancel = async (id: string) => { setProblem(''); try { await api(`/admin/jobs/${id}/cancel`, {}); } catch (e) { setProblem(errorText(e, t, has)); } jobs.again(); };
+  const retry = async (id: string) => { setProblem(''); try { await api(`/admin/jobs/${id}/retry`, {}); } catch (e) { setProblem(errorText(e, t, has)); } jobs.again(); };
   return (
     <>
       <H>{t('admin.jobs')}</H>
@@ -160,7 +200,8 @@ function Work() {
           t(('kind.' + j.kind) as Key, { title: j.title }), j.adapter,
           <Pill key="s" tone={JOB_TONE[j.status] ?? 'neutral'}>{has('job.' + j.status) ? t(('job.' + j.status) as Key) : j.status}</Pill>,
           j.tries, money(j.held), <span key="e" className="text-err">{j.error ?? ''}</span>,
-          j.status === 'queued' ? <Button key="c" size="sm" onClick={() => void cancel(j.id)}>{t('admin.cancel')}</Button> : '',
+          j.status === 'queued' ? <Button key="c" size="sm" onClick={() => void cancel(j.id)}>{t('admin.cancel')}</Button>
+            : j.status === 'failed' && j.error !== 'cancelled' ? <Button key="r" size="sm" onClick={() => void retry(j.id)} title={t('admin.retryHint')}>{t('admin.retry')}</Button> : '',
         ])} />
       <H>{t('admin.projects')}</H>
       <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.owner'), t('admin.title'), t('admin.progress'), t('admin.running'), t('admin.failed'), t('admin.credits')]}
@@ -211,7 +252,8 @@ function Project({ id }: { id: string }) {
 interface Settings {
   prices: { kind: string; capability: string; perSecond: boolean; own: number; set: number | null }[];
   hd?: { offered: boolean; times: number; own: number; set: boolean };
-  models: { capability: string; absent?: boolean; current: string; choices: string[]; chosen: string | null }[];
+  topups: { amounts: number[]; own: number[]; min: number; max: number };
+  backup: { at: string; tables: number; rows: number } | null;
   spend: SpendNow | null;
 }
 function SettingsTab() {
@@ -222,22 +264,14 @@ function SettingsTab() {
   if (!data) return <p className="text-sm text-err">{error}</p>;
   // What is typed for the HD price and not saved yet; null = nothing typed.
   const [hd, setHd] = useState<string | null>(null);
+  const [tops, setTops] = useState<string | null>(null);
+  const topList = (tops ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
+  const topsOk = tops === '' || (topList.length > 0 && topList.length <= 8 && new Set(topList).size === topList.length && topList.every((n) => Number.isInteger(n) && n >= data.topups.min && n <= data.topups.max));
   const send = async (path: string, body: unknown) => { setProblem(''); try { await api('/admin/' + path, body); } catch (e) { setProblem(errorText(e, t, has)); } again(); };
   const dollars = (micro: number) => String(micro / DOLLAR);
   const shown = (p: Settings['prices'][number]) => typed[p.kind] ?? (p.set === null ? '' : dollars(p.set));
   return (
     <>
-      <H>{t('admin.models')}</H>
-      <p className="mb-3 text-xs text-mute">{t('admin.modelsHint')}</p>
-      <Table empty={t('admin.none')} head={[t('admin.kind'), t('admin.model')]}
-        rows={data.models.map((m) => [
-          t(('cap.' + m.capability) as Key),
-          m.choices.length > 1 ? (
-            <div key="c" className="flex flex-wrap gap-2">
-              {m.choices.map((c) => <button key={c} type="button" onClick={() => { if (c !== m.chosen) void send('models', { capability: m.capability, name: c }); }} className={cx('h-8 rounded-full px-3 text-xs', c === m.chosen ? 'bg-pri text-pri-ink' : 'bg-soft text-dim hover:text-ink')}>{c}</button>)}
-            </div>
-          ) : m.absent ? <span key="a" className="text-mute">{t('admin.absent')}</span> : <span key="o">{m.current} <span className="text-xs text-mute">（{t('admin.only')}）</span></span>,
-        ])} />
       <H>{t('admin.prices')}</H>
       <p className="mb-3 text-xs text-mute">{t('admin.pricesHint')}</p>
       {problem && <p className="mb-2 text-sm text-err">{problem}</p>}
@@ -258,6 +292,15 @@ function SettingsTab() {
           </div>
         </>
       )}
+      <H>{t('admin.topups')}</H>
+      <p className="mb-3 text-xs text-mute">{t('admin.topupsHint', { own: data.topups.own.join(', '), min: data.topups.min, max: data.topups.max })}</p>
+      <div className="flex items-center gap-2 text-sm">
+        <input className={cx(inputClass, 'h-8 w-56 py-1')} value={tops ?? data.topups.amounts.join(', ')} aria-label={t('admin.topups')} onChange={(e) => setTops(e.target.value.replace(/[^\d\s,]/g, ''))} />
+        <span className="text-dim">USD</span>
+        <Button size="sm" disabled={tops === null || !topsOk} onClick={() => { const v = tops; setTops(null); void send('prices/topups', { amounts: v === '' ? null : topList }); }}>{t('admin.save')}</Button>
+      </div>
+      <H>{t('admin.backup')}</H>
+      <p className="text-sm">{data.backup ? t('admin.backupLast', { at: when(data.backup.at), tables: data.backup.tables, rows: data.backup.rows }) : t('admin.backupNone')}</p>
       <H>{t('admin.spent')}</H>
       <p className="text-sm">{data.spend ? usd(data.spend.spent) + ' · ' : ''}<SpendLine spend={data.spend} t={t} /></p>
       <p className="mt-1 text-xs text-mute">{t('admin.limitHint')}</p>
@@ -336,6 +379,93 @@ function Log() {
 interface BlockLine { id: number; user_id: string; email: string | null; project_id: string | null; project: string | null; gate: string; kind: string; note: string; excerpt: string; counts: number; at: string }
 interface StoppedLine { user_id: string; email: string | null; reason: string; by: string; at: string; blocks: number }
 /** What the content check stopped, and the accounts that were stopped because of it. */
+interface ModelKind { capability: string; absent: boolean; models: { name: string; on: boolean; chosen: boolean }[] }
+/** Every model the server found a key or an address for. Keys are never shown or changed here: only on, off, and which one is used. */
+function Models() {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<{ kinds: ModelKind[] }>('models');
+  const [fault, setFault] = useState('');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const send = async (path: string, body: unknown) => { try { await api('/admin/' + path, body); setFault(''); } catch (e) { setFault(errorText(e, t, has)); } again(); };
+  const rows: { k: ModelKind; m: ModelKind['models'][number] | null }[] = data.kinds.flatMap((k) => (k.models.length ? k.models.map((m) => ({ k, m: m as ModelKind['models'][number] | null })) : [{ k, m: null }]));
+  return (
+    <>
+      <p className="mb-4 text-sm text-dim">{t('admin.modelsAbout')}</p>
+      {fault && <p role="alert" className="mb-3 text-sm text-err">{fault}</p>}
+      <Table empty={t('admin.none')} head={[t('admin.kind'), t('admin.model'), t('admin.state'), '', '']}
+        rows={rows.map(({ k, m }) => [
+          t(('cap.' + k.capability) as Key),
+          m ? m.name : <span key="a" className="text-mute">{t('admin.absent')}</span>,
+          m ? <span key="s" className="flex items-center gap-2"><Pill tone={m.on ? 'ok' : 'neutral'}>{t(m.on ? 'admin.modelOn' : 'admin.modelOff')}</Pill>{m.chosen && <Pill tone="warn">{t('admin.modelUsed')}</Pill>}</span> : '',
+          m && m.on && !m.chosen ? <Button key="u" size="sm" onClick={() => void send('models', { capability: k.capability, name: m.name })}>{t('admin.modelUse')}</Button> : '',
+          m ? <Button key="o" size="sm" onClick={() => void send('models/switch', { capability: k.capability, name: m.name, on: !m.on })}>{t(m.on ? 'admin.modelTurnOff' : 'admin.modelTurnOn')}</Button> : '',
+        ])} />
+      <p className="mt-3 text-xs text-mute">{t('admin.modelsHint')}</p>
+    </>
+  );
+}
+
+interface PaymentLine { id: string; user_id: string; email: string | null; amount: number; refunded: number; created_at: string }
+function Payments() {
+  const { t } = useT();
+  const { data, error } = useLoad<{ payments: PaymentLine[] }>('payments');
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const sum = (f: (p: PaymentLine) => number) => data.payments.reduce((s, p) => s + f(p), 0);
+  return (
+    <>
+      <div className="mb-5 grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-3">
+        <Tile label={t('admin.payIn')} value={money(sum((p) => p.amount))} />
+        <Tile label={t('admin.payBack')} value={money(sum((p) => p.refunded))} />
+        <Tile label={t('admin.payCount')} value={data.payments.length} />
+      </div>
+      <p className="mb-3 text-xs text-mute">{t('admin.payAbout')}</p>
+      <Table empty={t('admin.none')} head={[t('admin.when'), t('admin.email'), t('admin.payAmount'), t('admin.payRefunded'), t('admin.payId')]}
+        rows={data.payments.map((p) => [when(p.created_at), <Link key="u" to={'/admin/users/' + encodeURIComponent(p.user_id)} className="hover:underline">{p.email ?? p.user_id}</Link>, money(p.amount),
+          p.refunded ? <span key="r" className="text-err">{money(p.refunded)}</span> : '', <span key="i" className="text-xs text-mute">{p.id}</span>])} />
+    </>
+  );
+}
+
+const SITE_LANGS = ['ja', 'zh', 'en'] as const;
+/** The notice everyone sees at the top of the pages, and the pause for maintenance. Nothing changes before "save". */
+function Site({ writes }: { writes: boolean }) {
+  const { t, has } = useT();
+  const { data, error, again } = useLoad<{ notice: Record<string, string>; maintenance: boolean }>('site');
+  const [typed, setTyped] = useState<{ notice: Record<string, string>; maintenance: boolean } | null>(null);
+  const [fault, setFault] = useState('');
+  const [saved, setSaved] = useState(false);
+  if (!data) return <p className="text-sm text-err">{error}</p>;
+  const now = typed ?? data;
+  const change = (next: Partial<typeof now>) => { setSaved(false); setTyped({ ...now, ...next }); };
+  const save = async () => {
+    try { await api('/admin/site', now); setFault(''); setTyped(null); setSaved(true); } catch (e) { setFault(errorText(e, t, has)); }
+    again();
+  };
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); void save(); }} className="max-w-2xl">
+      <H>{t('admin.notice')}</H>
+      <p className="mb-3 text-xs text-mute">{t('admin.noticeHint')}</p>
+      {SITE_LANGS.map((l) => (
+        <label key={l} className="mb-3 block text-xs text-dim">{l.toUpperCase()}
+          <textarea className={cx(inputClass, 'mt-1 h-20 py-2')} maxLength={300} disabled={!writes} value={now.notice[l] ?? ''} onChange={(e) => change({ notice: { ...now.notice, [l]: e.target.value } })} />
+        </label>
+      ))}
+      <H>{t('admin.maintenance')}</H>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" disabled={!writes} checked={now.maintenance} onChange={(e) => change({ maintenance: e.target.checked })} />
+        <span>{t('admin.maintenanceOn')}<span className="mt-1 block text-xs text-mute">{t('admin.maintenanceHint')}</span></span>
+      </label>
+      {writes && (
+        <div className="mt-6 flex items-center gap-3">
+          <Button kind="primary" type="submit" disabled={!typed}>{t('admin.save')}</Button>
+          {saved && <span className="text-sm text-ok">{t('admin.saved')}</span>}
+          {fault && <span role="alert" className="text-sm text-err">{fault}</span>}
+        </div>
+      )}
+    </form>
+  );
+}
+
 function Blocks() {
   const { t, has } = useT();
   const { data, error, again } = useLoad<{ strikes: number; blocks: BlockLine[]; suspended: StoppedLine[] }>('blocks');
@@ -373,13 +503,16 @@ export function AdminPage({ level, sees }: { level: 'super' | 'ops' | 'finance';
   return (
     <div className="h-full overflow-y-auto">
       <div className="px-6 py-6">
-        {user ? <User id={user.id} pays={level !== 'ops'} /> : project && can('projects') ? <Project id={project.id} /> : (
+        {user ? <User id={user.id} pays={level !== 'ops'} guards={level !== 'finance'} /> : project && can('projects') ? <Project id={project.id} /> : (
           <div key={tab} className="fade-in">
             {tab === 'overview' && <Dashboard />}
             {tab === 'users' && <Users />}
             {tab === 'work' && can('jobs', 'projects') && <Work />}
             {tab === 'works' && can('works') && <Works />}
             {tab === 'blocks' && can('blocks') && <Blocks />}
+            {tab === 'payments' && can('payments') && <Payments />}
+            {tab === 'models' && can('models') && <Models />}
+            {tab === 'site' && can('site') && <Site writes={level !== 'finance'} />}
             {tab === 'settings' && can('settings') && <SettingsTab />}
             {tab === 'spend' && can('spend') && <Spend />}
             {tab === 'admins' && can('admins') && <Admins />}

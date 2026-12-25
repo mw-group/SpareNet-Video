@@ -1,4 +1,4 @@
-import { Clapperboard, Coins, Film, FolderOpen, Images, LayoutDashboard, LayoutTemplate, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Receipt, ScrollText, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
+import { Clapperboard, Coins, Film, FolderOpen, Images, LayoutDashboard, LayoutTemplate, ListChecks, PanelLeftClose, PanelLeftOpen, Plus, Receipt, ScrollText, Megaphone, Cpu, CreditCard, ShieldAlert, ShieldCheck, SlidersHorizontal, Users } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './app.css';
@@ -8,7 +8,7 @@ import { AGREED, Consent } from './consent';
 import { useT, type Key, type T } from './i18n';
 import { AdminPage } from './pages/admin';
 import { Landing } from './pages/landing';
-import { LegalPage } from './pages/legal';
+import { LEGAL_KINDS, LegalPage, type LegalKind } from './pages/legal';
 import { ListPage, ProjectsPage } from './pages/list';
 import { CreditsPage, LibraryPage, TechniquesPage, TemplatesPage } from './pages/more';
 import { ProjectPage } from './pages/project';
@@ -136,7 +136,7 @@ function SignIn({ config, done }: { config: Config; done: () => void }) {
 }
 
 function App() {
-  const { t } = useT();
+  const { t, lang } = useT();
   const path = usePath();
   const place = useLocationKey();
   const [me, setMe] = useState<Me | null>(null);
@@ -160,8 +160,8 @@ function App() {
 
   const project = match('/p/:id', path);
   const langs = <LangMenu />;
-  // The terms and the privacy policy are open to everyone, signed in or not.
-  if (path === '/terms' || path === '/privacy') return <LegalPage kind={path === '/terms' ? 'terms' : 'privacy'} name={t('app.name')} langs={langs} />;
+  // The terms, the privacy policy and the seller's notice are open to everyone, signed in or not.
+  if ((LEGAL_KINDS as string[]).includes(path.slice(1))) return <LegalPage kind={path.slice(1) as LegalKind} name={t('app.name')} langs={langs} />;
   // The front page is the site's first address for everyone; signed in, it leads on to the workspace.
   if (path === '/' && me.user) return <Landing name={t('app.name')} langs={langs} signed enter={() => navigate(me.level ? '/admin' : '/new')} />;
   // The people who run the service have no workspace: wherever they land, they are taken to the admin pages.
@@ -184,8 +184,13 @@ function App() {
   }
   // Nobody gets further before agreeing to the terms in force.
   if (me.terms && me.agreed === false) return <AgreeFirst terms={me.terms} done={load} name={t('app.name')} langs={langs} />;
+  const notice = (config.notice?.[lang] ?? '').trim();
   return (
-    <div className="flex h-full">
+    <div className="flex h-full flex-col">
+      {/* What the people who run the service tell everyone, and the pause for maintenance. */}
+      {!me.level && config.maintenance && <p role="status" className="shrink-0 bg-warn/15 px-4 py-2 text-center text-sm text-ink">{t('site.maintenance')}</p>}
+      {!me.level && notice && <p role="status" className="shrink-0 border-b border-line bg-pri-s px-4 py-2 text-center text-sm whitespace-pre-line text-ink">{notice}</p>}
+    <div className="flex min-h-0 flex-1">
       {me.suspended && <p role="alert" className="fixed inset-x-0 top-0 z-[60] bg-err px-4 py-2 text-center text-sm text-white">{t('err.suspended')}</p>}
       {/* A project's page is all canvas: no menu there. */}
       {!project && <Side me={me} config={config} path={path} reload={load} />}
@@ -198,10 +203,11 @@ function App() {
           : path === '/library' ? <LibraryPage />
           : path === '/templates' ? <TemplatesPage />
           : path === '/techniques' ? <TechniquesPage />
-          : path === '/credits' ? <CreditsPage pay={!!me.pay} reload={load} />
+          : path === '/credits' ? <CreditsPage pay={!!me.pay} reload={load} topups={config.topups} />
           : <ListPage key={place} config={config} />}
         </div>
       </main>
+    </div>
     </div>
   );
 }
@@ -248,8 +254,11 @@ const ADMIN_MENU: { tab: string; icon: ReactNode; needs: string[] }[] = [
   { tab: 'work', icon: <ListChecks size={17} />, needs: ['jobs', 'projects'] },
   { tab: 'works', icon: <Film size={17} />, needs: ['works'] },
   { tab: 'blocks', icon: <ShieldAlert size={17} />, needs: ['blocks'] },
+  { tab: 'payments', icon: <CreditCard size={17} />, needs: ['payments'] },
   { tab: 'spend', icon: <Receipt size={17} />, needs: ['spend'] },
+  { tab: 'models', icon: <Cpu size={17} />, needs: ['models'] },
   { tab: 'settings', icon: <SlidersHorizontal size={17} />, needs: ['settings'] },
+  { tab: 'site', icon: <Megaphone size={17} />, needs: ['site'] },
   { tab: 'admins', icon: <ShieldCheck size={17} />, needs: ['admins'] },
   { tab: 'log', icon: <ScrollText size={17} />, needs: ['log'] },
 ];

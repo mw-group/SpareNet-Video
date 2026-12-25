@@ -4,11 +4,13 @@ import { type ReactNode } from 'react';
 import { useT, type Key } from '../i18n';
 import { PRIVACY } from '../legal/privacy';
 import { TERMS } from '../legal/terms';
+import { TOKUSHOHO } from '../legal/tokushoho';
 import { Link } from '../router';
 import { cx } from '../ui';
 
-export type LegalKind = 'terms' | 'privacy';
-const DOCS = { terms: TERMS, privacy: PRIVACY };
+export type LegalKind = 'terms' | 'privacy' | 'tokushoho';
+export const LEGAL_KINDS: LegalKind[] = ['terms', 'privacy', 'tokushoho'];
+const DOCS = { terms: TERMS, privacy: PRIVACY, tokushoho: TOKUSHOHO };
 
 export function LegalPage({ kind, name, langs }: { kind: LegalKind; name: string; langs: ReactNode }) {
   const { t, lang } = useT();
@@ -18,9 +20,9 @@ export function LegalPage({ kind, name, langs }: { kind: LegalKind; name: string
   return (
     <div className="h-full overflow-y-auto">
       <header className="sticky top-0 z-10 border-b border-line/60 bg-bg/80 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-3xl items-center gap-2 px-5">
+        <div className="mx-auto flex h-14 max-w-4xl items-center gap-2 px-5">
           <Link to="/" className="mr-2 flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{name}</Link>
-          {tab('terms')}{tab('privacy')}
+          {LEGAL_KINDS.map((k) => <span key={k}>{tab(k)}</span>)}
           <div className="flex-1" />
           {langs}
         </div>

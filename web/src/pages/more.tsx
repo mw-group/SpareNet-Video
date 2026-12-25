@@ -145,11 +145,11 @@ interface CreditLine { id: number; kind: string; amount: number; note: string; a
 interface Credits { balance: Balance; spent: number; lines: CreditLine[]; projects: { id: string; title: string; spent: number }[] }
 
 /** Amounts offered for a top-up, and the range a typed amount may be in, in whole US dollars. */
-const TOPUPS = [5, 10, 20, 50];
+const TOPUPS = [5, 10, 20, 50];  // offered when the server names no others
 const TOPUP_MIN = 5;
 const TOPUP_MAX = 500;
 
-export function CreditsPage({ pay, reload }: { pay: boolean; reload: () => void }) {
+export function CreditsPage({ pay, reload, topups }: { pay: boolean; reload: () => void; topups?: number[] }) {
   const { t, has } = useT();
   const [data, setData] = useState<Credits | null>(null);
   const [buying, setBuying] = useState(false);
@@ -242,7 +242,7 @@ export function CreditsPage({ pay, reload }: { pay: boolean; reload: () => void 
             <>
               <p className="text-sm text-dim">{t('cr.pick')}</p>
               <div className="mt-4 grid grid-cols-4 gap-2">
-                {TOPUPS.map((d) => <button key={d} type="button" onClick={() => setDollars(String(d))} className={cx('h-12 rounded-xl text-base font-semibold tabular-nums', amount === d ? 'bg-pri text-pri-ink' : 'bg-soft text-dim hover:text-ink')}>${d}</button>)}
+                {(topups?.length ? topups : TOPUPS).map((d) => <button key={d} type="button" onClick={() => setDollars(String(d))} className={cx('h-12 rounded-xl text-base font-semibold tabular-nums', amount === d ? 'bg-pri text-pri-ink' : 'bg-soft text-dim hover:text-ink')}>${d}</button>)}
               </div>
               <label className="mt-4 block text-xs text-mute">{t('cr.other', { min: TOPUP_MIN, max: TOPUP_MAX })}
                 <input className={cx(inputClass, 'mt-1')} inputMode="numeric" value={dollars} onChange={(e) => setDollars(e.target.value.replace(/[^\d]/g, '').slice(0, 3))} />

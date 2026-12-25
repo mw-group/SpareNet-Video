@@ -42,7 +42,7 @@ export interface Me { user: { id: string; email: string; name: string; avatar?: 
   away?: boolean;
   /** The version of the terms in force, whether this user agreed to it, and whether the account was stopped by the content check. */
   terms?: string | null; agreed?: boolean; suspended?: boolean }
-export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; hd?: boolean; steps: string[]; chat: boolean; retake?: boolean; terms?: string | null }
+export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; hd?: boolean; steps: string[]; chat: boolean; retake?: boolean; terms?: string | null; notice?: Record<string, string>; maintenance?: boolean; topups?: number[] }
 /** Something the check of the script points out; `fix` is the one change that would settle it. */
 export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }
 /** A finished film its maker chose to show. */
@@ -68,6 +68,8 @@ export interface ProjectView {
   nodes: Node[]; stage: Stage; messages: Message[]; balance: Balance; advice: Finding[];
   /** Out-of-date nodes that could be made again in one go, what that costs, and how many of a running go are left. */
   refresh: { count: number; cost: number; running: number };
+  /** Kinds of work whose server cannot be reached right now; their jobs wait. */
+  down?: string[];
   auto: { on: boolean; cost: number; left: number };
   /** Whether the film is offered to be shown to everyone: null, 'pending', 'shown' or 'hidden'. */
   work: string | null;

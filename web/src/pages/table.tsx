@@ -1,7 +1,7 @@
 // The one list used on every admin page: taller rows, a search box, sorting by a column, and pages.
 // It works on the rows it was given (the server sends a few hundred at most), so nothing is asked again.
 
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Download, Search } from 'lucide-react';
 import { isValidElement, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useT } from '../i18n';
 import { cx, inputClass } from '../ui';
@@ -24,6 +24,20 @@ function worth(text: string): number | string {
 }
 
 const SIZES = [20, 50, 100];
+
+/** Hands the rows to the browser as a file a spreadsheet opens: what is found and sorted, every page of it. */
+function save(head: string[], lines: string[][]) {
+  // A cell that starts like a formula is kept as text, so that opening the file runs nothing.
+  const cell = (v: string) => { const s = /^[=+\-@\t\r]/.test(v) && !/^[+-]?\$?[\d,.]+%?$/.test(v) ? "'" + v : v; return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const text = [head, ...lines].map((r) => r.map(cell).join(',')).join('\r\n');
+  // The mark at the start tells a spreadsheet the file is UTF-8.
+  const url = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `export-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
   const { t } = useT();
@@ -57,7 +71,8 @@ export function Table({ head, rows, empty }: { head: string[]; rows: ReactNode[]
   const near = [...new Set([0, at - 1, at, at + 1, pages - 1])].filter((p) => p >= 0 && p < pages).sort((a, b) => a - b);
   return (
     <div>
-      <div className="mb-2 flex justify-end">
+      <div className="mb-2 flex items-center justify-end gap-2">
+        <button type="button" onClick={() => { const cols = head.map((h, i) => (h ? i : -1)).filter((i) => i >= 0); save(cols.map((i) => head[i]!), order.map((r) => cols.map((i) => texts[r]![i] ?? ''))); }} title={t('table.csv')} className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs text-dim hover:bg-soft hover:text-ink"><Download size={14} />CSV</button>
         <label className="relative block w-64">
           <Search size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-mute" aria-hidden />
           <input className={cx(inputClass, 'h-9 py-1 pl-8')} type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('table.find')} aria-label={t('table.find')} />
