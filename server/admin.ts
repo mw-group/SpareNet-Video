@@ -4,10 +4,11 @@
 
 import { CAPABILITIES, type Ask, type Capability } from './adapters.ts';
 import type { Deps } from './app.ts';
-import { HD_TIMES, PER_SECOND, Problem, cancelJob, hdTimes, viewAny } from './engine.ts';
+import { HD_TIMES, PER_SECOND, Problem, cancelJob, hdTimes, retryJob, viewAny } from './engine.ts';
+import { TOPUP_MAX, TOPUP_MIN } from './stripe.ts';
 import { adjust, balanceOf } from './ledger.ts';
 import { CAPABILITY } from './steps.ts';
-import { setWorkState, works } from './works.ts';
+import { orderWorks, setWorkState, works } from './works.ts';
 import { STRIKES, restore, suspend } from './guard.ts';
 
 
@@ -22,10 +23,42 @@ export async function applyModels(deps: Deps): Promise<void> {
   for (const c of CAPABILITIES) {
     const named = deps.choices?.[c];
     if (!named) continue;
-    const set = await deps.db.get<{ value: string }>('select value from video_settings where key = ?', 'model.' + c);
-    const pick = set && named[set.value] ? set.value : Object.keys(named)[0];
-    if (pick) deps.adapters[c] = named[pick];
+    const { chosen } = await modelsOf(deps, c);
+    if (chosen) deps.adapters[c] = named[chosen]!;
   }
+}
+
+/**
+ * The models found for one kind of work: which are switched on, and which one is in use. A model is "found"
+ * when the server was started with what it needs (a key, an address); none of that is kept or shown here.
+ * Switched off is remembered per name. The one in use is the one chosen in the admin pages when that is
+ * switched on, otherwise the first that is.
+ */
+export async function modelsOf(deps: Deps, c: Capability): Promise<{ names: string[]; on: string[]; chosen: string | null }> {
+  const names = Object.keys(deps.choices?.[c] ?? {});
+  const rows = await deps.db.all<{ key: string; value: string }>(`select key, value from video_settings where key = ? or key like ?`, 'model.' + c, `model.off.${c}.%`);
+  const off = new Set(rows.filter((r) => r.key.startsWith('model.off.')).map((r) => r.key.slice(`model.off.${c}.`.length)));
+  const on = names.filter((n) => !off.has(n));
+  const set = rows.find((r) => r.key === 'model.' + c)?.value;
+  // With everything switched off by hand in the database, the first found is still used: a kind of work never loses its last model.
+  return { names, on, chosen: set && on.includes(set) ? set : on[0] ?? names[0] ?? null };
+}
+
+export const SITE_LANGS = ['ja', 'zh', 'en'] as const;
+/** The amounts offered for a top-up, in whole US dollars, unless others are set in the admin pages. */
+export const TOPUPS = [5, 10, 20, 50];
+
+export async function topupsOf(db: Deps['db']): Promise<number[]> {
+  const set = (await db.get<{ value: string }>('select value from video_settings where key = ?', 'topup.amounts'))?.value;
+  const list = (set ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n >= TOPUP_MIN && n <= TOPUP_MAX);
+  return list.length ? list : TOPUPS;
+}
+
+/** The notice shown to everyone (per language; empty = none) and whether making things is paused. */
+export async function siteOf(db: Deps['db']): Promise<{ notice: Record<string, string>; maintenance: boolean }> {
+  const rows = await db.all<{ key: string; value: string }>(`select key, value from video_settings where key like 'site.%'`);
+  const set = new Map(rows.map((r) => [r.key, r.value]));
+  return { notice: Object.fromEntries(SITE_LANGS.map((l) => [l, set.get('site.notice.' + l) ?? ''])), maintenance: set.get('site.maintenance') === '1' };
 }
 
 /** The three kinds of people who run the service. `super` is named in the configuration; the others are added by a super. */
@@ -55,7 +88,9 @@ const MAY: Record<string, { read: Level[]; write: Level[] }> = {
   spend: { read: ['super', 'finance'], write: [] },
   settings: { read: ['super'], write: [] },
   prices: { read: [], write: ['super'] },
-  models: { read: [], write: ['super'] },
+  models: { read: ['super'], write: ['super'] },
+  payments: { read: ['super', 'finance'], write: [] },
+  site: { read: LEVELS, write: ['super', 'ops'] },
   admins: { read: ['super'], write: ['super'] },
   log: { read: ['super'], write: [] },
 };
@@ -149,6 +184,7 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
   }
 
   if (get && path === 'works') return { works: await works(db, true) };
+  if (post && path === 'works/order') { await orderWorks(db, body.ids); return { ok: true }; }
   if (post && (m = path.match(/^works\/([0-9a-f-]{36})$/))) { await setWorkState(db, m[1], body.state, now.toISOString()); return { ok: true }; }
 
   // What the content check stopped, and the accounts stopped because of it.
@@ -194,6 +230,7 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
     if (get && !m[2]) {
       return {
         user, balance: await balanceOf(db, user.id),
+        suspended: (await db.get<{ reason: string; by: string; at: string }>('select reason, by, at from video_suspended where user_id = ?', user.id)) ?? null,
         // A line of the ledger that belongs to a job also says what the job made.
         ledger: await db.all(`select l.id, l.kind, l.amount, l.held, l.note, l.created_at, n.kind node_kind, n.title node_title, p.title project
           from video_ledger l left join video_jobs j on j.id = l.job_id left join video_nodes n on n.id = j.node_id left join video_projects p on p.id = n.project_id
@@ -221,6 +258,31 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
       where ${where} order by j.created_at desc limit 300`) };
   }
   if (post && (m = path.match(/^jobs\/([0-9a-f-]{36})\/cancel$/))) { await cancelJob(deps, m[1]); return { ok: true }; }
+  if (post && (m = path.match(/^jobs\/([0-9a-f-]{36})\/retry$/))) { await retryJob(deps, m[1]); return { ok: true }; }
+
+  // Money that came in through the payment company, and what of it went back.
+  if (get && path === 'payments') {
+    return { payments: await db.all(`select p.id, p.user_id, u.email, p.amount, p.refunded, p.created_at from video_payments p left join video_users u on u.id = p.user_id order by p.created_at desc limit 1000`) };
+  }
+
+  // What every visitor is told at the top of the pages, and whether making things is paused.
+  if (get && path === 'site') return siteOf(db);
+  if (post && path === 'site') {
+    const put = async (key: string, value: string) => (value ? db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', key, value) : db.run('delete from video_settings where key = ?', key));
+    if (body.notice !== undefined) {
+      const n = body.notice as Record<string, unknown> | null;
+      for (const l of SITE_LANGS) {
+        const text = n && typeof n[l] === 'string' ? (n[l] as string).trim() : '';
+        if (text.length > 300) throw new Problem('too_long');
+        await put('site.notice.' + l, text);
+      }
+    }
+    if (body.maintenance !== undefined) {
+      if (typeof body.maintenance !== 'boolean') throw new Problem('bad_request');
+      await put('site.maintenance', body.maintenance ? '1' : '');
+    }
+    return siteOf(db);
+  }
 
   if (get && path === 'settings') {
     const rows = await db.all<{ key: string; value: string }>('select key, value from video_settings');
@@ -228,9 +290,18 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
     return {
       prices: Object.keys(CAPABILITY).map((kind) => ({ kind, capability: CAPABILITY[kind], perSecond: PER_SECOND.includes(kind), own: ownPrice(deps, kind), set: set.has('price.' + kind) ? Number(set.get('price.' + kind)) : null })),
       models: CAPABILITIES.map((c) => ({ capability: c, absent: !!deps.absent?.includes(c), current: deps.adapters[c].name, choices: Object.keys(deps.choices?.[c] ?? {}), chosen: Object.entries(deps.choices?.[c] ?? {}).find(([, a]) => a === deps.adapters[c])?.[0] ?? null })),
+      topups: { amounts: await topupsOf(db), own: TOPUPS, min: TOPUP_MIN, max: TOPUP_MAX },
+      backup: JSON.parse((set.get('backup.last') as string | undefined) ?? 'null'),
       hd: { offered: !!deps.adapters.video.hd, times: await hdTimes(deps), own: HD_TIMES, set: set.has('price.hd_times') },
       spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
     };
+  }
+  if (post && path === 'prices/topups') {
+    if (body.amounts === null) { await db.run('delete from video_settings where key = ?', 'topup.amounts'); return { ok: true }; }
+    const list = Array.isArray(body.amounts) ? body.amounts.map(Number) : [];
+    if (!list.length || list.length > 8 || !list.every((n) => Number.isInteger(n) && n >= TOPUP_MIN && n <= TOPUP_MAX) || new Set(list).size !== list.length) throw new Problem('bad_amount');
+    await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'topup.amounts', [...list].sort((a, b) => a - b).join(','));
+    return { ok: true };
   }
   if (post && path === 'prices/hd') {
     if (body.times === null || body.times === '') { await db.run('delete from video_settings where key = ?', 'price.hd_times'); return { ok: true }; }
@@ -251,10 +322,31 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
     }
     return { ok: true };
   }
+  if (get && path === 'models') {
+    const kinds = [];
+    for (const c of CAPABILITIES) {
+      const { names, on, chosen } = await modelsOf(deps, c);
+      kinds.push({ capability: c, absent: !names.length, models: names.map((name) => ({ name, on: on.includes(name), chosen: name === chosen })) });
+    }
+    return { kinds };
+  }
+  if (post && path === 'models/switch') {
+    const c = String(body.capability ?? '') as Capability;
+    const name = String(body.name ?? '');
+    if (!deps.choices?.[c]?.[name] || typeof body.on !== 'boolean') throw new Problem('bad_model');
+    const { on } = await modelsOf(deps, c);
+    // A kind of work keeps at least one model.
+    if (!body.on && on.includes(name) && on.length <= 1) throw new Problem('last_model', 409);
+    if (body.on) await db.run('delete from video_settings where key = ?', `model.off.${c}.${name}`);
+    else await db.run(`insert into video_settings (key, value) values (?, '1') on conflict(key) do nothing`, `model.off.${c}.${name}`);
+    await applyModels(deps);
+    return { ok: true };
+  }
   if (post && path === 'models') {
     const c = String(body.capability ?? '') as Capability;
     const name = String(body.name ?? '');
     if (!deps.choices?.[c]?.[name]) throw new Problem('bad_model');
+    if (!(await modelsOf(deps, c)).on.includes(name)) throw new Problem('model_off', 409);
     // Work that is with the old model right now is asked about at the new one, is not known there, and is handed out again.
     await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'model.' + c, name);
     await applyModels(deps);

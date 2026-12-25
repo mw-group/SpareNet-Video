@@ -5,9 +5,10 @@
 
 import type { Adapters, Ask, Capability, Made, MadeFile, Ref } from './adapters.ts';
 import type { Db } from './db.ts';
-import { balanceOf, charge, hold, release, type Balance } from './ledger.ts';
+import { adjust, balanceOf, charge, hold, release, type Balance } from './ledger.ts';
 import { CAPABILITY, SCRIPT_KEY, STEPS, buildAsk, checkScript, expand, type Project, type Script, type Step, type Upstream } from './steps.ts';
 import { craftOk, review } from './craft.ts';
+import { Unreachable } from './background.ts';
 import { CHECKABLE, isSuspended, recordBlock, type Guard, type Picture, type Verdict } from './guard.ts';
 
 /** The error a job carries when the content check stopped what a model made. The pages show their own words for it. */
@@ -112,7 +113,7 @@ export async function checkText(env: Env, user: string, project: string | null, 
 }
 
 /** The same for a picture the user brings. */
-async function checkUpload(env: Env, user: string, project: string, picture: Picture): Promise<void> {
+export async function checkUpload(env: Env, user: string, project: string | null, picture: Picture): Promise<void> {
   if (!env.guard) return;
   let verdict: Verdict;
   try { verdict = await env.guard.pictures([picture], 'upload'); } catch (e) { console.error(e); throw new Problem('check_down', 503); }
@@ -559,6 +560,9 @@ async function fail(env: Env, job: JobRow, node: NodeRow, error: string) {
   await stopPilot(env, node.project_id, 'failed');
 }
 
+/** How long a server that could not be reached is left alone before it is tried again. */
+const DOWN_PAUSE_MS = 30_000;
+
 /**
  * One round of work: hand waiting jobs to their model, ask about the running ones, and book what came back.
  * Called on a timer. Returns how many jobs are still open.
@@ -571,6 +575,7 @@ export async function tick(env: Env): Promise<number> {
   for (const j of jobs) if (j.status === 'running') running.set(j.user_id, (running.get(j.user_id) ?? 0) + 1);
   const touched = new Set<string>();
   let open = 0;
+  const down = new Map((await env.db.all<{ key: string; value: string }>(`select key, value from video_settings where key like 'down.%'`)).map((r) => [r.key.slice(5), r.value]));
 
   for (const job of jobs) {
     const node = await env.db.get<NodeRow>('select * from video_nodes where id = ?', job.node_id);
@@ -583,10 +588,20 @@ export async function tick(env: Env): Promise<number> {
       if (env.guard && (await isSuspended(env.db, job.user_id))) { await cancelJob(env, job.id); continue; }
       open += 1;
       if ((running.get(job.user_id) ?? 0) >= perUser) continue;
+      // A server that could not be reached a moment ago is left alone for a while; its jobs wait.
+      const since = down.get(ask.capability);
+      if (since && Date.parse(at(env)) - Date.parse(since) < DOWN_PAUSE_MS) continue;
       let ticket: string;
       try {
         ticket = await adapter.submit(ask);
+        if (since) { down.delete(ask.capability); await env.db.run('delete from video_settings where key = ?', 'down.' + ask.capability); }
       } catch (e) {
+        if (e instanceof Unreachable) {
+          // Nobody's fault and nothing made: the job stays in the queue, costs no try, and goes out once the server is back.
+          down.set(ask.capability, at(env));
+          await env.db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'down.' + ask.capability, at(env));
+          continue;
+        }
         // The model could not even take the job (its server is off, a picture would not upload). That counts as a try.
         await env.db.run(`update video_jobs set tries = tries + 1 where id = ?`, job.id);
         if (job.tries + 1 >= maxTries) {
@@ -792,6 +807,24 @@ export async function cancelJob(env: Env, jobId: string): Promise<void> {
 }
 
 /** A project as its owner sees it, for the people who run the service. */
+/**
+ * A failed job is made again for its user by the people who run the service. What the failed try cost is
+ * given back first, so that the user pays for the piece once.
+ */
+export async function retryJob(env: Env, jobId: string): Promise<void> {
+  const job = await env.db.get<JobRow>('select * from video_jobs where id = ?', jobId);
+  if (!job) throw new Problem('not_found', 404);
+  if (job.status !== 'failed' || job.error === 'cancelled') throw new Problem('not_failed', 409);
+  const node = await env.db.get<NodeRow>('select * from video_nodes where id = ?', job.node_id);
+  if (!node) throw new Problem('not_found', 404);
+  if (!RUNNABLE.includes(node.status)) throw new Problem(node.status === 'waiting' ? 'not_ready' : 'busy', 409);
+  // Only the newest job of a node can be taken up again; an older failure was already followed by something else.
+  const last = await env.db.get<{ id: string }>('select id from video_jobs where node_id = ? order by created_at desc, rowid desc limit 1', node.id);
+  if (last?.id !== job.id) throw new Problem('not_failed', 409);
+  if (job.held > 0) await adjust(env.db, job.user_id, job.held, 'retry of a failed job', at(env));
+  await runNode(env, job.user_id, node.id, job.note ?? '', true);
+}
+
 export async function viewAny(env: Env, projectId: string) {
   const p = await env.db.get<{ user_id: string }>('select user_id from video_projects where id = ?', projectId);
   if (!p) throw new Problem('not_found', 404);
@@ -917,7 +950,9 @@ export async function view(env: Env, user: string, projectId: string) {
   const auto = { on: !!(await env.db.get('select 1 from video_pilot where project_id = ?', projectId)), cost: await pilotCost(env, project, nodes), left: (await pilotNodes(env, nodes)).filter((n) => n.status !== 'confirmed').length };
   // Whether the people who run the service show this film on the public pages.
   const work = (await env.db.get<{ state: string }>('select state from video_works where project_id = ?', projectId))?.state === 'shown' ? 'shown' : null;
-  return { work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds, quality: project.quality === 'hd' ? 'hd' : 'sd' }, nodes: out, stage, messages, balance, advice };
+  // Kinds of work whose server cannot be reached right now: their jobs wait in the queue.
+  const down = (await env.db.all<{ key: string }>(`select key from video_settings where key like 'down.%'`)).map((r) => r.key.slice(5));
+  return { down, work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds, quality: project.quality === 'hd' ? 'hd' : 'sd' }, nodes: out, stage, messages, balance, advice };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {

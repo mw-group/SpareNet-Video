@@ -22,9 +22,9 @@ export async function works(db: Db, all = false): Promise<Work[]> {
       ? `select p.id, p.title, p.idea, p.style, p.seconds, p.aspect, w.state, coalesce(w.at, p.created_at) as at, u.email from video_projects p join video_users u on u.id = p.user_id
          left join video_works w on w.project_id = p.id and w.state = 'shown'
          where exists (select 1 from video_nodes n where n.project_id = p.id and n.kind = 'final' and n.status = 'confirmed' and n.version_id is not null)
-         order by w.state is null, at desc limit 500`
+         order by w.state is null, w.sort, at desc limit 500`
       : `select p.id, p.title, p.idea, p.style, p.seconds, p.aspect, w.state, w.at, u.email from video_works w join video_projects p on p.id = w.project_id join video_users u on u.id = p.user_id
-         where w.state = 'shown' order by w.at desc limit 200`);
+         where w.state = 'shown' order by w.sort, w.at desc limit 200`);
   const out: Work[] = [];
   for (const r of rows) {
     const made = await db.all<{ kind: string; status: string; file: string | null; mime: string | null; data: string }>(
@@ -53,7 +53,14 @@ export async function setWorkState(db: Db, project: string, state: unknown, at: 
   if (state === 'none') return;
   const film = await db.get(`select 1 from video_nodes n join video_versions v on v.id = n.version_id where n.project_id = ? and n.kind = 'final' and n.status = 'confirmed' and v.file is not null`, project);
   if (!film) throw new Problem('no_film', 409);
-  await db.run(`insert into video_works (project_id, state, at) values (?, 'shown', ?)`, project, at);
+  await db.run(`insert into video_works (project_id, state, at, sort) values (?, 'shown', ?, (select coalesce(min(sort), 0) - 1 from video_works))`, project, at);
+}
+
+/** The order of the shown films on the public pages: the ids as given, first to last. A shown film not named comes after them. */
+export async function orderWorks(db: Db, ids: unknown): Promise<void> {
+  if (!Array.isArray(ids) || ids.length > 200 || !ids.every((i) => typeof i === 'string' && /^[0-9a-f-]{36}$/.test(i))) throw new Problem('bad_request');
+  await db.run(`update video_works set sort = 1000 where state = 'shown'`);
+  for (const [i, id] of (ids as string[]).entries()) await db.run(`update video_works set sort = ? where project_id = ? and state = 'shown'`, i, id);
 }
 
 /**

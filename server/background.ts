@@ -9,6 +9,11 @@ export class Declined extends Error {
   constructor(why: string) { super(why); this.name = 'Declined'; }
 }
 
+/** The model's server could not be reached at all (switched off, no network, its gate shut). The job waits; it is not a failed try. */
+export class Unreachable extends Error {
+  constructor(why: string) { super(why); this.name = 'Unreachable'; }
+}
+
 export function background(prefix: string, work: (ask: Ask) => Promise<Made>) {
   const open = new Map<string, Progress>();
   let count = 0;

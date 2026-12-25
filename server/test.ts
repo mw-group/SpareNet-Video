@@ -1651,3 +1651,147 @@ test('sexual content with minors stops the account at once, and what waited is g
   assert.deepEqual([after.balance, after.held], [start.balance, start.held]);
   assert.equal((await s.db.get<any>(`select error from video_jobs order by created_at desc limit 1`)).error, 'cancelled');
 });
+
+test('models are switched on and off by the highest level only, and a kind of work keeps at least one', async () => {
+  const s = setup({}, { admins: ['boss@dev.local'] });
+  const one = s.deps.adapters.image;
+  s.deps.choices = { image: { first: { ...one, name: 'first' }, second: { ...one, name: 'second' } } } as never;
+  await s.signIn('boss@dev.local');
+  const kind = async () => (await s.call('GET', '/api/admin/models')).data.kinds.find((k: any) => k.capability === 'image');
+  assert.deepEqual((await kind()).models, [{ name: 'first', on: true, chosen: true }, { name: 'second', on: true, chosen: false }]);
+  // A model that is off cannot be the one in use, and the one in use moves on when it is switched off.
+  assert.equal((await s.call('POST', '/api/admin/models/switch', { capability: 'image', name: 'first', on: false })).status, 200);
+  assert.deepEqual((await kind()).models.map((m: any) => [m.on, m.chosen]), [[false, false], [true, true]]);
+  assert.equal(s.deps.adapters.image.name, 'second');
+  assert.equal((await s.call('POST', '/api/admin/models', { capability: 'image', name: 'first' })).data.error, 'model_off');
+  const last = await s.call('POST', '/api/admin/models/switch', { capability: 'image', name: 'second', on: false });
+  assert.deepEqual([last.status, last.data.error], [409, 'last_model']);
+  assert.equal((await s.call('POST', '/api/admin/models/switch', { capability: 'image', name: 'nothing', on: false })).data.error, 'bad_model');
+  await s.call('POST', '/api/admin/models/switch', { capability: 'image', name: 'first', on: true });
+  assert.equal((await s.call('POST', '/api/admin/models', { capability: 'image', name: 'first' })).status, 200);
+  assert.equal(s.deps.adapters.image.name, 'first');
+  // Who switched what is in the record.
+  assert.ok((await s.call('GET', '/api/admin/log')).data.rows.some((r: any) => r.action === 'models/switch'));
+  // The other levels do not get to this page.
+  await s.call('POST', '/api/admin/admins', { email: 'ops@dev.local', level: 'ops' });
+  const ops = setup();
+  Object.assign(ops.deps, s.deps);
+  await ops.call('POST', '/api/session', { email: 'ops@dev.local' });
+  assert.equal((await ops.call('GET', '/api/admin/models')).status, 403);
+});
+
+test('a notice for everyone, a pause for maintenance, and the amounts offered for a top-up are set by the people who run the service', async () => {
+  const s = setup({}, { admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 100);
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  let config = (await s.call('GET', '/api/config')).data;
+  assert.deepEqual([config.notice, config.maintenance, config.topups], [{ ja: '', zh: '', en: '' }, false, [5, 10, 20, 50]]);
+
+  assert.equal((await boss.call('POST', '/api/admin/site', { notice: { ja: ' 本日 22 時から点検します ', en: 'x'.repeat(301) } })).data.error, 'too_long');
+  await boss.call('POST', '/api/admin/site', { notice: { ja: ' 本日 22 時から点検します ', zh: '', en: 'Maintenance from 22:00' }, maintenance: true });
+  config = (await s.call('GET', '/api/config')).data;
+  assert.deepEqual([config.notice, config.maintenance], [{ ja: '本日 22 時から点検します', zh: '', en: 'Maintenance from 22:00' }, true]);
+  // Paused: looking still works, starting does not; the people who run the service keep working.
+  const stopped = await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 });
+  assert.deepEqual([stopped.status, stopped.data.error], [503, 'maintenance']);
+  assert.equal((await s.call('GET', '/api/projects')).status, 200);
+  await boss.call('POST', '/api/admin/site', { maintenance: false });
+  assert.equal((await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).status, 200);
+  assert.equal((await s.call('GET', '/api/config')).data.notice.en, 'Maintenance from 22:00');
+
+  for (const bad of [[], [3, 10], [10, 10], [10, 600], [1.5]]) assert.equal((await boss.call('POST', '/api/admin/prices/topups', { amounts: bad })).data.error, 'bad_amount');
+  await boss.call('POST', '/api/admin/prices/topups', { amounts: [100, 10, 30] });
+  assert.deepEqual((await s.call('GET', '/api/config')).data.topups, [10, 30, 100]);
+  assert.deepEqual((await boss.call('GET', '/api/admin/settings')).data.topups, { amounts: [10, 30, 100], own: [5, 10, 20, 50], min: 5, max: 500 });
+  await boss.call('POST', '/api/admin/prices/topups', { amounts: null });
+  assert.deepEqual((await s.call('GET', '/api/config')).data.topups, [5, 10, 20, 50]);
+});
+
+test('a server that cannot be reached keeps its jobs waiting at no cost, and they go out when it is back', async () => {
+  const { Unreachable } = await import('./background.ts');
+  let clock = Date.parse('2026-12-25T00:00:00Z');
+  const s = setup({}, { now: () => new Date(clock) });
+  await s.signIn('a@dev.local', 100);
+  const real = s.deps.adapters.text;
+  let asked = 0;
+  s.deps.adapters.text = { ...real, submit: async () => { asked += 1; throw new Unreachable('the video server cannot be reached'); } };
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  await s.call('POST', `/api/projects/${id}/run-step`, { step: 'script' });
+  for (let i = 0; i < 5; i++) assert.equal(await tick(s.deps), 1);
+  // Asked once, then left alone for a while; nothing failed, nothing was taken, and the page can say why it waits.
+  assert.equal(asked, 1);
+  let v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.deepEqual([v.nodes[0].status, v.down, v.balance], ['queued', ['text'], { balance: 100, held: 2, free: 98 }]);
+  assert.equal((await s.db.get<{ tries: number }>('select tries from video_jobs'))?.tries, 0);
+  clock += 31_000;
+  await tick(s.deps);
+  assert.equal(asked, 2);
+  // Back again: the job goes out and the note is gone.
+  s.deps.adapters.text = real;
+  clock += 31_000;
+  await s.work();
+  v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.deepEqual([v.nodes[0].status, v.down, v.balance.balance], ['review', [], 98]);
+});
+
+test('a failed job is made again by the people who run the service, and the user pays for the piece once', async () => {
+  let broken = true;
+  const s = setup({ fail: () => (broken ? { error: 'the model broke' } : null) }, { admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 100);
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  await s.call('POST', `/api/projects/${id}/run-step`, { step: 'script' });
+  await s.work();
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.balance.balance, 98);
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  const job = (await s.db.get<{ id: string }>(`select id from video_jobs where status = 'failed'`))!.id;
+  broken = false;
+  assert.equal((await boss.call('POST', `/api/admin/jobs/${job}/retry`, {})).status, 200);
+  await s.work();
+  const v = (await s.call('GET', '/api/projects/' + id)).data;
+  assert.deepEqual([v.nodes[0].status, v.balance], ['review', { balance: 98, held: 0, free: 98 }]);
+  // Once taken up, the same failure cannot be taken up again.
+  assert.equal((await boss.call('POST', `/api/admin/jobs/${job}/retry`, {})).data.error, 'not_failed');
+});
+
+test('the shown films keep the order the people who run the service give them, and money that came in is listed', async () => {
+  const s = setup({}, { admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 5000);
+  const first = await drive(s);
+  const second = await drive(s);
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  await boss.call('POST', '/api/admin/works/' + first, { state: 'shown' });
+  await boss.call('POST', '/api/admin/works/' + second, { state: 'shown' });
+  const shown = async () => (await s.call('GET', '/api/works')).data.works.map((w: any) => w.id);
+  // A film newly shown comes first.
+  assert.deepEqual(await shown(), [second, first]);
+  assert.equal((await boss.call('POST', '/api/admin/works/order', { ids: ['x'] })).data.error, 'bad_request');
+  await boss.call('POST', '/api/admin/works/order', { ids: [first, second] });
+  assert.deepEqual(await shown(), [first, second]);
+
+  const user = (await s.call('GET', '/api/me')).data.user.id;
+  await s.db.run('insert into video_payments (id, session, user_id, amount, refunded, created_at) values (?, ?, ?, ?, ?, ?)', 'pi_1', 'cs_1', user, 10_000_000, 0, '2026-12-25T00:00:00Z');
+  assert.deepEqual((await boss.call('GET', '/api/admin/payments')).data.payments.map((p: any) => [p.id, p.email, p.amount, p.refunded]), [['pi_1', 'a@dev.local', 10_000_000, 0]]);
+  // Stopping and letting an account back in by hand shows on the user's page.
+  await boss.call('POST', `/api/admin/blocks/${user}/suspend`, { note: 'asked by the user' });
+  assert.equal((await boss.call('GET', '/api/admin/users/' + user)).data.suspended.reason, 'asked by the user');
+  await boss.call('POST', `/api/admin/blocks/${user}/restore`, {});
+  assert.equal((await boss.call('GET', '/api/admin/users/' + user)).data.suspended, null);
+});
+
+test('the name, the words and the face a person shows of themselves pass the content check', async () => {
+  const g = fakeGuard();
+  const s = setup({}, { guard: g.guard });
+  await s.signIn();
+  await s.call('POST', '/api/agree', { version: 'test', terms: true, adult: true });
+  const ok = await s.call('POST', '/api/profile', { name: 'Mika' });
+  assert.equal(ok.status, 200);
+  const bad = await s.call('POST', '/api/profile', { name: 'bad-word' });
+  assert.deepEqual([bad.status, bad.data.error], [422, 'blocked']);
+  assert.equal((await s.call('GET', '/api/me')).data.user.name, 'Mika');
+});

@@ -5,9 +5,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
+import { restore, type Dump } from '../server/backup.ts';
+import { openLocal } from '../server/local.ts';
+import { MIGRATIONS } from '../server/migrate.ts';
 import worker, { Runner } from './index.ts';
 
-function platform(more: Record<string, string> = {}) {
+// A running copy keeps what it built; a test that needs a copy of its own loads the entry again under another name.
+function platform(more: Record<string, string> = {}, entry: { default: typeof worker; Runner: typeof Runner } = { default: worker, Runner }) {
+  const worker = entry.default;
+  const Runner = entry.Runner;
   const sql = new DatabaseSync(':memory:');
   sql.exec(readFileSync(new URL('../server/schema.sql', import.meta.url), 'utf8'));
   let statements = 0;
@@ -23,6 +29,8 @@ function platform(more: Record<string, string> = {}) {
   const kept = new Map<string, { bytes: Uint8Array; type?: string }>();
   const FILES = {
     put: async (key: string, value: Uint8Array, o?: { httpMetadata?: { contentType?: string } }) => { kept.set(key, { bytes: value, type: o?.httpMetadata?.contentType }); },
+    list: async (o: { prefix: string }) => ({ objects: [...kept.keys()].filter((k) => k.startsWith(o.prefix)).map((key) => ({ key })), truncated: false }),
+    delete: async (keys: string[]) => { for (const k of keys) kept.delete(k); },
     get: async (key: string) => { const f = kept.get(key); return f ? { arrayBuffer: async () => f.bytes.buffer.slice(f.bytes.byteOffset, f.bytes.byteOffset + f.bytes.byteLength) as ArrayBuffer, httpMetadata: { contentType: f.type } } : null; },
   };
   let alarm: number | null = null;
@@ -41,7 +49,7 @@ function platform(more: Record<string, string> = {}) {
     await Promise.all(waits.splice(0));
     return res;
   };
-  return { call, runner, kept, alarmAt: () => alarm, clearAlarm: () => { alarm = null; }, statements: () => statements };
+  return { call, runner, kept, env, sql, worker, alarmAt: () => alarm, clearAlarm: () => { alarm = null; }, statements: () => statements };
 }
 
 test('hosted: a film goes through every step on D1 and R2, and the queue wakes only when there is work', async () => {
@@ -85,4 +93,34 @@ test('hosted: before the opening everything asks for the gate password', async (
   assert.equal((await p.call('GET', '/api/works', undefined, { authorization: 'Basic ' + btoa('look:wrong') })).status, 401);
   assert.equal((await p.call('GET', '/api/works', undefined, { authorization: 'Basic ' + btoa('look:see') })).status, 200);
   assert.equal((await p.call('GET', '/', undefined, { authorization: 'Basic ' + btoa('look:see') })).status, 200);
+});
+
+test('hosted: a database from before a change gets the change, and the daily copy can be put back', async () => {
+  const p = platform({}, await import('./index.ts?own'));
+  // The first call brings the tables up to date: the column for the order of the shown films is there.
+  assert.equal((await p.call('GET', '/api/works')).status, 200);
+  assert.ok((p.sql.prepare('pragma table_info(video_works)').all() as { name: string }[]).some((c) => c.name === 'sort'));
+  assert.deepEqual((p.sql.prepare('select id from video_migrations').all() as { id: string }[]).map((r) => r.id), MIGRATIONS.map((m) => m.id));
+
+  await p.worker.scheduled({}, p.env as never);
+  const day = new Date().toISOString().slice(0, 10);
+  const users = JSON.parse(new TextDecoder().decode(p.kept.get(`backups/${day}/video_users.json`)!.bytes)) as { id: string }[];
+  assert.deepEqual(users.map((u) => u.id), ['u1']);
+  assert.equal(JSON.parse((p.sql.prepare("select value from video_settings where key = 'backup.last'").get() as { value: string }).value).tables > 10, true);
+
+  // Putting it back: an empty database with the same tables takes every row of the copy.
+  const copy: Dump = {};
+  for (const [key, f] of p.kept) { const m = key.match(/^backups\/[^/]+\/(video_[a-z_]+)\.json$/); if (m) copy[m[1]!] = JSON.parse(new TextDecoder().decode(f.bytes)); }
+  // Which changes a database has had is its own business, not part of what is put back.
+  delete copy.video_migrations;
+  const fresh = openLocal(':memory:');
+  const n = await restore(fresh, copy);
+  assert.ok(n >= 3);
+  assert.equal((await fresh.get<{ email: string }>('select email from video_users where id = ?', 'u1'))?.email, 'a@example.com');
+  assert.equal((await fresh.get<{ n: number }>('select count(*) as n from video_ledger'))?.n, 1);
+
+  // Copies older than the keeping time go away with the next one.
+  p.kept.set('backups/2020-01-01/video_users.json', { bytes: new Uint8Array() });
+  await p.worker.scheduled({}, p.env as never);
+  assert.equal(p.kept.has('backups/2020-01-01/video_users.json'), false);
 });

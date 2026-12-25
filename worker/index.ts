@@ -8,16 +8,23 @@
 
 import { applyModels } from '../server/admin.ts';
 import { handle, type Deps } from '../server/app.ts';
+import { backup, type Shelf } from '../server/backup.ts';
 import { openD1, type D1Like } from '../server/d1.ts';
 import { tick } from '../server/engine.ts';
 import { hosted, type Settings } from '../server/hosted.ts';
 import { toDollars } from '../server/ledger.ts';
+import { migrate } from '../server/migrate.ts';
 import { r2Files, type R2Like } from '../server/r2.ts';
 
 interface Stub { fetch(url: string): Promise<Response> }
+/** The bucket calls the daily copies need on top of the ones the file store uses. */
+interface Bucket extends R2Like {
+  list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>;
+  delete(keys: string[]): Promise<void>;
+}
 interface Bindings extends Settings {
   DB: D1Like;
-  FILES: R2Like;
+  FILES: Bucket;
   ASSETS: { fetch(req: Request): Promise<Response> };
   RUNNER: { idFromName(name: string): unknown; get(id: unknown): Stub };
   /** While both are set, every page and call asks for this name and password first (before the public opening). */
@@ -32,6 +39,28 @@ const WAKE_MS = 25_000;
 const ROUND_MS = 1_000;
 /** One waking may only make so many database statements; it stops well before that. */
 const MOST_STATEMENTS = 700;
+
+// Changes to existing tables are made once per running copy, before anything else reads the database.
+let moved: Promise<unknown> | null = null;
+const upToDate = (env: Bindings) => (moved ??= migrate(openD1(env.DB)).catch((e) => { moved = null; throw e; }));
+
+/** The daily copies of the database live in the same bucket as the files, under backups/. No address serves them. */
+function shelf(bucket: Bucket): Shelf {
+  return {
+    put: async (key, text) => { await bucket.put(key, new TextEncoder().encode(text), { httpMetadata: { contentType: 'application/json' } }); },
+    list: async (prefix) => {
+      const keys: string[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await bucket.list({ prefix, ...(cursor ? { cursor } : {}) });
+        keys.push(...page.objects.map((o) => o.key));
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+      return keys;
+    },
+    remove: async (keys) => { for (let i = 0; i < keys.length; i += 500) await bucket.delete(keys.slice(i, i + 500)); },
+  };
+}
 
 const same = (a: string, b: string) => {
   // Compared in full whatever the content, so that the time taken tells nothing about where they differ.
@@ -53,6 +82,7 @@ function gateOpen(req: Request, env: Bindings): boolean {
 let ready: Promise<Deps> | null = null;
 function parts(env: Bindings): Promise<Deps> {
   ready ??= (async () => {
+    await upToDate(env);
     const db = openD1(env.DB);
     const deps = hosted(db, r2Files(env.FILES), env);
     await toDollars(db);
@@ -77,6 +107,13 @@ export default {
     // Anything that may have put a job in the queue wakes the queue.
     if (req.method !== 'GET' && req.method !== 'HEAD') ctx.waitUntil(wake(env).catch(() => undefined));
     return out;
+  },
+
+  /** Once a day (see the cron line in wrangler.jsonc): a copy of every table goes into the bucket. */
+  async scheduled(_event: unknown, env: Bindings): Promise<void> {
+    await upToDate(env);
+    const done = await backup(openD1(env.DB), shelf(env.FILES));
+    console.log(`backup ${done.day}: ${done.tables} tables, ${done.rows} rows`);
   },
 };
 
@@ -108,6 +145,7 @@ export class Runner {
     let open = 1;
     let pause = 200;
     try {
+      await upToDate(this.env);
       const deps = this.parts();
       await applyModels(deps);
       while (Date.now() - started < WAKE_MS && this.statements < MOST_STATEMENTS) {

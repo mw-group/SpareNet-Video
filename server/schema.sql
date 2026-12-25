@@ -272,3 +272,9 @@ create table if not exists video_agreed (
   at text not null,
   primary key (user_id, version)
 );
+
+-- Which steps of migrate.ts this database has had. Changes to existing tables are made there, not here.
+create table if not exists video_migrations (
+  id text primary key,
+  at text not null
+);

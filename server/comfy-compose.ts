@@ -7,7 +7,7 @@
 // size and frame rate, as the clips this service makes do.
 
 import type { Adapter, Ask } from './adapters.ts';
-import { HD_MEGAPIXELS, comfyPoll, comfyQueue, comfyUpload, sizeFor, withHeaders } from './comfy.ts';
+import { HD_MEGAPIXELS, comfyPoll, comfyQueue, comfyUpload, reaching, sizeFor, withHeaders } from './comfy.ts';
 
 export interface ComfyComposeOptions {
   url: string;
@@ -82,6 +82,7 @@ const EXT: Record<string, string> = { 'video/mp4': 'mp4', 'video/webm': 'webm', 
 export function comfyCompose(options: ComfyComposeOptions): Adapter {
   const base = options.url.replace(/\/+$/, '');
   const go = withHeaders(options.headers, options.fetcher ?? fetch);
+  const hand = reaching(go);
   // What the finished film is made of, remembered from the moment it was queued until it is fetched.
   const facts = new Map<string, { shots: number; music: boolean; seconds: number }>();
 
@@ -97,19 +98,20 @@ export function comfyCompose(options: ComfyComposeOptions): Adapter {
         const got = cut.file ? await options.load(cut.file) : null;
         if (!got || !got.mime.startsWith('video/')) throw new Error(`shot ${cut.shot} has no clip to join`);
         // The first shot never fades: there is nothing before it to part from.
-        clips.push({ name: await comfyUpload(base, go, got.bytes, got.mime, EXT[got.mime] ?? 'mp4'), fade: !!cut.fade && i > 0, ...(cut.how && i > 0 ? { how: cut.how } : {}) });
+        clips.push({ name: await comfyUpload(base, hand, got.bytes, got.mime, EXT[got.mime] ?? 'mp4'), fade: !!cut.fade && i > 0, ...(cut.how && i > 0 ? { how: cut.how } : {}) });
       }
       // Music is laid under the film only when it is real sound; a stand-in picture is not.
       const sound = input.music ? await options.load(input.music) : null;
-      const music = sound && sound.mime.startsWith('audio/') ? await comfyUpload(base, go, sound.bytes, sound.mime, EXT[sound.mime] ?? 'mp3') : null;
+      const music = sound && sound.mime.startsWith('audio/') ? await comfyUpload(base, hand, sound.bytes, sound.mime, EXT[sound.mime] ?? 'mp3') : null;
       const seconds = input.cuts.reduce((n, c) => n + c.seconds, 0);
-      const ticket = await comfyQueue(base, go, options.how === 'ffmpeg' ? ffmpegGraph(clips, music, sizeFor(ask.aspect, ask.quality === 'hd' ? HD_MEGAPIXELS : 0.4)) : composeGraph(clips, music, seconds));
+      const ticket = await comfyQueue(base, hand, options.how === 'ffmpeg' ? ffmpegGraph(clips, music, sizeFor(ask.aspect, ask.quality === 'hd' ? HD_MEGAPIXELS : 0.4)) : composeGraph(clips, music, seconds));
       facts.set(ticket, { shots: clips.length, music: !!music, seconds });
       return ticket;
     },
 
     async poll(ticket) {
-      const now = await comfyPoll(base, go, ticket);
+      let now: Awaited<ReturnType<typeof comfyPoll>>;
+      try { now = await comfyPoll(base, go, ticket); } catch { return { state: 'running' }; }
       if (now.state !== 'done') { if (now.state === 'failed') facts.delete(ticket); return now; }
       const known = facts.get(ticket);
       facts.delete(ticket);

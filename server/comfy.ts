@@ -3,6 +3,7 @@
 // and the finished clip is fetched once the history shows it. This file has no Node imports.
 
 import type { Adapter, Ask, Progress } from './adapters.ts';
+import { Unreachable } from './background.ts';
 
 export interface ComfyOptions {
   /** Address of the ComfyUI server, for example http://192.168.1.208:8188 */
@@ -110,6 +111,19 @@ export function withHeaders(extra: Record<string, string> | undefined, go: typeo
   }) as typeof fetch;
 }
 
+/**
+ * A fetch for handing a job over: when the server does not answer, or answers that it or its gate is not
+ * working, that is said as Unreachable, so that the job waits for the server instead of counting as failed.
+ */
+export function reaching(go: typeof fetch): typeof fetch {
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    let res: Response;
+    try { res = await go(input, init); } catch (e) { throw new Unreachable('the video server cannot be reached: ' + (e instanceof Error ? e.message : String(e)).slice(0, 120)); }
+    if (res.status >= 500 || res.status === 401 || res.status === 403) throw new Unreachable(`the video server cannot be reached (${res.status})`);
+    return res;
+  }) as typeof fetch;
+}
+
 const toBase64 = (bytes: Uint8Array): string => {
   let s = '';
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -176,6 +190,7 @@ export function comfyVideo(options: ComfyOptions): Adapter {
   const go = withHeaders(options.headers, options.fetcher ?? fetch);
   const settings = { megapixels: options.megapixels ?? 0.4, steps: options.steps ?? 20, models: { ...MODELS, ...options.models } };
   const perSecond = options.perSecond ?? 14;
+  const hand = reaching(go);
 
   return {
     name: 'minimax-h3',
@@ -189,14 +204,16 @@ export function comfyVideo(options: ComfyOptions): Adapter {
         const got = await options.load(ref.file);
         // ComfyUI reads bitmap pictures only: a drawing made of shapes (a stand-in picture) is left out.
         if (!got || !/^image\/(png|jpeg|webp)$/.test(got.mime)) continue;
-        pictures.push(await comfyUpload(base, go, got.bytes, got.mime, got.mime.split('/')[1]!));
+        pictures.push(await comfyUpload(base, hand, got.bytes, got.mime, got.mime.split('/')[1]!));
       }
       const seed = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
-      return comfyQueue(base, go, graphFor(ask, pictures, { ...settings, ...(ask.quality === 'hd' ? { megapixels: options.hdMegapixels ?? HD_MEGAPIXELS } : {}), seed }));
+      return comfyQueue(base, hand, graphFor(ask, pictures, { ...settings, ...(ask.quality === 'hd' ? { megapixels: options.hdMegapixels ?? HD_MEGAPIXELS } : {}), seed }));
     },
 
     async poll(ticket) {
-      const p = await comfyPoll(base, go, ticket);
+      // A server that does not answer right now may answer the next time: the job stays where it is.
+      let p: Awaited<ReturnType<typeof comfyPoll>>;
+      try { p = await comfyPoll(base, go, ticket); } catch { return { state: 'running' }; }
       // The graph always saves frames for the content check: a clip that comes without them is not handed on.
       if (p.state === 'done' && !p.made.peek?.length) return { state: 'failed', error: 'the clip came without frames to check' };
       return p;

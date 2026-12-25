@@ -22,6 +22,8 @@
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "video-files" }],
   "durable_objects": { "bindings": [{ "name": "RUNNER", "class_name": "Runner" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Runner"] }],
+  // The daily copy of the database into the bucket: 18:00 UTC = 03:00 in Japan.
+  "triggers": { "crons": ["0 18 * * *"] },
   "vars": {
     "VIDEO_COMFY_URL": "https://comfy.sparenets.com",
     "VIDEO_SPEND_LIMIT_USD": "30",

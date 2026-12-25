@@ -3,11 +3,11 @@
 // This file has no Node imports.
 
 import type { Db } from './db.ts';
-import { admin, levelOf, sees } from './admin.ts';
+import { admin, levelOf, sees, siteOf, topupsOf } from './admin.ts';
 import { blueprint, works } from './works.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
-import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, checkText, type Env } from './engine.ts';
+import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, checkText, checkUpload, type Env } from './engine.ts';
 import { isSuspended } from './guard.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
@@ -144,7 +144,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     return new Response(f.bytes as BodyInit, { headers });
   }
 
-  if (get && path === '/api/config') return json({ accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, terms: deps.terms ?? null, hd: !!deps.adapters.video.hd, steps: STEPS.filter((s) => s !== 'sound' || !deps.absent?.includes('sound')), chat: !!deps.planner, retake: !!deps.retake });
+  if (get && path === '/api/config') return json({ ...(await siteOf(db)), topups: await topupsOf(db), accounts: deps.verifyAccount && deps.accounts ? deps.accounts : null, devLogin: !!deps.devLogin, aspects: ASPECTS, terms: deps.terms ?? null, hd: !!deps.adapters.video.hd, steps: STEPS.filter((s) => s !== 'sound' || !deps.absent?.includes('sound')), chat: !!deps.planner, retake: !!deps.retake });
 
   // Stripe reports payments and refunds here. It carries no session; its signature is what is checked.
   if (post && path === '/api/stripe/hook') return deps.stripe ? stripeHook(deps.stripe, db, req, now) : json({ error: 'not_found' }, 404);
@@ -212,6 +212,8 @@ async function route(req: Request, deps: Deps): Promise<Response> {
       if (typeof b.name !== 'string' || b.name.trim().length > 40) throw new Problem('bad_name');
       next.name = b.name.trim();
     }
+    // What a person shows of themselves is checked like anything else they write or bring.
+    if (!level) await checkText(deps, user.id, null, [b.name, b.bio].filter((x) => typeof x === 'string' && x.trim()).join('\n'));
     for (const [field, fits] of Object.entries(ABOUT)) {
       if (b[field] === undefined) continue;
       const v = typeof b[field] === 'string' ? (b[field] as string).trim() : null;
@@ -228,6 +230,7 @@ async function route(req: Request, deps: Deps): Promise<Response> {
     if (b.avatar !== undefined && b.avatar !== null) {
       const a = b.avatar as { mime?: unknown; data?: unknown };
       if (typeof a.mime !== 'string' || !AVATARS.includes(a.mime) || typeof a.data !== 'string' || !a.data || a.data.length > AVATAR_MOST || !/^[A-Za-z0-9+/]+=*$/.test(a.data)) throw new Problem('bad_picture');
+      if (!level) await checkUpload(deps, user.id, null, { mime: a.mime, bytes: Uint8Array.from(atob(a.data), (c) => c.charCodeAt(0)) });
       next.avatar = await deps.files.put({ mime: a.mime, encoding: 'base64', body: a.data });
     }
     await db.run(`insert into video_profiles (user_id, name, avatar, bio, country, city, role, use, level, updated_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -268,6 +271,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
   // The people who run the service do not make films with that account: it manages, nothing else.
   if (level) throw new Problem('admin_manages', 403);
+
+  // While the service is paused for maintenance, people can look at what they have; nothing new is started.
+  if (!get && (await siteOf(db)).maintenance) throw new Problem('maintenance', 503);
 
   // Whatever a user writes for a film is checked before anything is done with it.
   if (post && deps.guard && (m = path.match(/^\/api\/(projects|nodes)(?:\/([0-9a-f-]{36}))?/))) {
