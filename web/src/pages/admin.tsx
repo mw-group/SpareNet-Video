@@ -210,6 +210,7 @@ function Project({ id }: { id: string }) {
 
 interface Settings {
   prices: { kind: string; capability: string; perSecond: boolean; own: number; set: number | null }[];
+  hd?: { offered: boolean; times: number; own: number; set: boolean };
   models: { capability: string; absent?: boolean; current: string; choices: string[]; chosen: string | null }[];
   spend: SpendNow | null;
 }
@@ -219,6 +220,8 @@ function SettingsTab() {
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
   if (!data) return <p className="text-sm text-err">{error}</p>;
+  // What is typed for the HD price and not saved yet; null = nothing typed.
+  const [hd, setHd] = useState<string | null>(null);
   const send = async (path: string, body: unknown) => { setProblem(''); try { await api('/admin/' + path, body); } catch (e) { setProblem(errorText(e, t, has)); } again(); };
   const dollars = (micro: number) => String(micro / DOLLAR);
   const shown = (p: Settings['prices'][number]) => typed[p.kind] ?? (p.set === null ? '' : dollars(p.set));
@@ -244,6 +247,17 @@ function SettingsTab() {
           <input key="i" className={cx(inputClass, 'h-8 w-24 py-1')} inputMode="decimal" value={shown(p)} placeholder={dollars(p.own)} aria-label={t('admin.set')} onChange={(e) => setTyped({ ...typed, [p.kind]: e.target.value.replace(/[^\d.]/g, '') })} />,
           <Button key="s" size="sm" disabled={shown(p) === (p.set === null ? '' : dollars(p.set)) || (shown(p) !== '' && !Number.isFinite(Number(shown(p))))} onClick={() => { const v = shown(p); setTyped(({ [p.kind]: _, ...rest }) => rest); void send('prices', { kind: p.kind, value: v === '' ? null : Math.round(Number(v) * DOLLAR) }); }}>{t('admin.save')}</Button>,
         ])} />
+      {data.hd?.offered && (
+        <>
+          <H>{t('admin.hd')}</H>
+          <p className="mb-3 text-xs text-mute">{t('admin.hdHint', { n: data.hd.own })}</p>
+          <div className="flex items-center gap-2 text-sm">
+            <input className={cx(inputClass, 'h-8 w-24 py-1')} inputMode="decimal" value={hd ?? (data.hd.set ? String(data.hd.times) : '')} placeholder={String(data.hd.own)} aria-label={t('admin.hd')} onChange={(e) => setHd(e.target.value.replace(/[^\d.]/g, ''))} />
+            <span className="text-dim">{t('admin.hdTimes')}</span>
+            <Button size="sm" disabled={hd === null || (hd !== '' && !(Number(hd) >= 1 && Number(hd) <= 20))} onClick={() => { const v = hd; setHd(null); void send('prices/hd', { times: v === '' ? null : Number(v) }); }}>{t('admin.save')}</Button>
+          </div>
+        </>
+      )}
       <H>{t('admin.spent')}</H>
       <p className="text-sm">{data.spend ? usd(data.spend.spent) + ' · ' : ''}<SpendLine spend={data.spend} t={t} /></p>
       <p className="mt-1 text-xs text-mute">{t('admin.limitHint')}</p>

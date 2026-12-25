@@ -61,13 +61,15 @@ export function ListPage({ config }: { config: Config }) {
     if (config.aspects.includes(model.aspect)) setAspect(model.aspect);
   }, [model?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The estimate follows the length, a moment after the user stops changing it.
+  // The larger picture, where the video model in use has one. Chosen anew for every film.
+  const [quality, setQuality] = useState<'sd' | 'hd'>('sd');
+  // The estimate follows the length and the picture size, a moment after the user stops changing it.
   useEffect(() => {
     setCredits(null);
     if (!Number.isInteger(seconds) || seconds < 5 || seconds > 180) return;
-    const timer = setTimeout(() => { void api<{ cost: number }>('/estimate?seconds=' + seconds).then((r) => setCredits(r.cost), () => setCredits(null)); }, 250);
+    const timer = setTimeout(() => { void api<{ cost: number }>('/estimate?seconds=' + seconds + (quality === 'hd' ? '&quality=hd' : '')).then((r) => setCredits(r.cost), () => setCredits(null)); }, 250);
     return () => clearTimeout(timer);
-  }, [seconds]);
+  }, [seconds, quality]);
 
   const [tell, setTell] = useState<string[]>([]);
   const [auto, setAuto] = useState(false);
@@ -81,7 +83,7 @@ export function ListPage({ config }: { config: Config }) {
     setError('');
     try {
       const words = style.trim() || STYLES.find((s) => s.id === picked)?.words || '';
-      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect, auto, like: model ? model.id : undefined });
+      const r = await api<{ id: string }>('/projects', { idea: [idea.trim(), [notes, ...FILM_TECHNIQUES.filter((k) => tell.includes(k.id)).map((k) => 'Storytelling: ' + k.words)].filter(Boolean).join('\n')].filter(Boolean).join('\n\n'), style: words, seconds, aspect, quality, auto, like: model ? model.id : undefined });
       navigate('/p/' + r.id);
     } catch (e) { setError(errorText(e, t, has)); setBusy(false); }
   };
@@ -193,6 +195,15 @@ export function ListPage({ config }: { config: Config }) {
                   ))}
                 </div>
               </div>
+              {config.hd && (
+                <div className="flex items-center gap-2 whitespace-nowrap" title={t('new.qualityHint')}>{t('new.quality')}
+                  <div className="flex rounded-full bg-soft p-0.5">
+                    {(['sd', 'hd'] as const).map((q) => (
+                      <button key={q} type="button" aria-pressed={quality === q} onClick={() => setQuality(q)} className={cx('h-8 rounded-full px-3 text-xs', quality === q ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>{t(('new.quality.' + q) as Key)}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="flex-1" />
               <label className="flex cursor-pointer items-center gap-1.5 text-xs text-dim" title={t('auto.newHint')}>
                 <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} className="accent-[var(--pri)]" />{t('auto.new')}

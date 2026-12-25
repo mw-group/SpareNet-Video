@@ -40,7 +40,7 @@ export interface Me { user: { id: string; email: string; name: string; avatar?: 
   level?: 'super' | 'ops' | 'finance' | null; sees?: string[];
   /** A session of such a person was found, but they are not where they must be to use it. */
   away?: boolean }
-export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; steps: string[]; chat: boolean; retake?: boolean }
+export interface Config { accounts: { url: string; key: string } | null; devLogin: boolean; aspects: string[]; hd?: boolean; steps: string[]; chat: boolean; retake?: boolean }
 /** Something the check of the script points out; `fix` is the one change that would settle it. */
 export interface Finding { code: string; shot: string | null; fix?: { shot: string; field: 'size' | 'angle' | 'move' | 'cut' | 'purpose'; value: string } }
 /** A finished film its maker chose to show. */
@@ -62,7 +62,7 @@ export interface Node { id: string; step: string; kind: string; key: string; tit
 export interface Message { id: number; role: 'system' | 'user'; code: string; detail: Record<string, any>; created_at: string }
 export interface Stage { step: string | null; state: 'ready' | 'working' | 'review' | 'waiting' | 'done'; cost: number; count: number }
 export interface ProjectView {
-  project: { id: string; title: string; idea: string; style: string; aspect: string; seconds: number };
+  project: { id: string; title: string; idea: string; style: string; aspect: string; seconds: number; quality?: string };
   nodes: Node[]; stage: Stage; messages: Message[]; balance: Balance; advice: Finding[];
   /** Out-of-date nodes that could be made again in one go, what that costs, and how many of a running go are left. */
   refresh: { count: number; cost: number; running: number };

@@ -70,7 +70,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
           <div className="min-w-0 flex-1">
             <Link to="/projects" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
             <h1 className="truncate text-lg font-semibold">{view.project.title}</h1>
-            <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect} · {view.project.seconds}s · {view.project.idea}</p>
+            <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect}{view.project.quality === 'hd' ? ' · 720p' : ''} · {view.project.seconds}s · {view.project.idea}</p>
           </div>
           <Link to="/credits" title={t('app.credits')} className="flex items-center gap-1.5 rounded-full bg-soft px-3 py-1.5 text-xs text-dim hover:text-ink">
             <Coins size={14} aria-hidden /><span className="font-semibold text-ink tabular-nums">{money(view.balance.free)}</span>
