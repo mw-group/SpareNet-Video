@@ -13,6 +13,7 @@ import { openD1, type D1Like } from '../server/d1.ts';
 import { tick } from '../server/engine.ts';
 import { hosted, type Settings } from '../server/hosted.ts';
 import { toDollars } from '../server/ledger.ts';
+import { sweepLimits } from '../server/limits.ts';
 import { migrate } from '../server/migrate.ts';
 import { r2Files, type R2Like } from '../server/r2.ts';
 
@@ -113,6 +114,7 @@ export default {
   async scheduled(_event: unknown, env: Bindings): Promise<void> {
     await upToDate(env);
     const done = await backup(openD1(env.DB), shelf(env.FILES));
+    await sweepLimits(openD1(env.DB), new Date());
     console.log(`backup ${done.day}: ${done.tables} tables, ${done.rows} rows`);
   },
 };

@@ -8,6 +8,7 @@ import type { Files } from './engine.ts';
 export interface R2Like {
   put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer>; httpMetadata?: { contentType?: string } } | null>;
+  delete?(keys: string[]): Promise<void>;
 }
 
 export function r2Files(bucket: R2Like): Files {
@@ -25,6 +26,10 @@ export function r2Files(bucket: R2Like): Files {
       const found = await bucket.get(id);
       if (!found) return null;
       return { mime: found.httpMetadata?.contentType ?? 'application/octet-stream', bytes: new Uint8Array(await found.arrayBuffer()) };
+    },
+    async remove(file: string) {
+      const id = file.split('/').pop() ?? '';
+      if (/^[0-9a-f-]{36}$/.test(id)) await bucket.delete?.([id]);
     },
   };
 }

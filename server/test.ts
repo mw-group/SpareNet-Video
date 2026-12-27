@@ -1795,3 +1795,114 @@ test('the name, the words and the face a person shows of themselves pass the con
   assert.deepEqual([bad.status, bad.data.error], [422, 'blocked']);
   assert.equal((await s.call('GET', '/api/me')).data.user.name, 'Mika');
 });
+
+test('a person deletes their account: what they made goes with its files, a shown film and the books stay, the balance is not paid back', async () => {
+  const s = setup({}, { admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 5000);
+  const shown = await drive(s);
+  const other = await drive(s);
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  await boss.call('POST', '/api/admin/works/' + shown, { state: 'shown' });
+  const user = (await s.call('GET', '/api/me')).data.user.id;
+  const filesOf = async (p: string) => (await s.db.all<{ file: string }>('select v.file from video_versions v join video_nodes n on n.id = v.node_id where n.project_id = ? and v.file is not null', p)).map((r) => r.file);
+  const gone = await filesOf(other);
+  const stay = await filesOf(shown);
+  assert.ok(gone.length > 0 && stay.length > 0);
+
+  // Only with the address typed out, and not while something is being made.
+  assert.equal((await s.call('POST', '/api/leave', { confirm: 'someone@else' })).data.error, 'bad_confirm');
+  assert.equal((await boss.call('POST', '/api/leave', { confirm: 'boss@dev.local' })).data.error, 'admin_manages');
+  const before = (await s.call('GET', '/api/me')).data.balance.balance;
+  assert.ok(before > 0);
+  assert.equal((await s.call('POST', '/api/leave', { confirm: ' A@dev.local ' })).status, 200);
+
+  assert.equal((await s.call('GET', '/api/me')).data.user, null);
+  assert.deepEqual((await s.db.all<{ id: string }>('select id from video_projects where user_id = ?', user)).map((r) => r.id), [shown]);
+  for (const f of gone) assert.equal(await s.deps.files.get(f), null);
+  for (const f of stay) assert.ok(await s.deps.files.get(f));
+  assert.equal((await s.db.get<{ n: number }>('select count(*) n from video_profiles where user_id = ?', user))?.n, 0);
+  assert.equal((await s.db.get<{ email: string }>('select email from video_users where id = ?', user))?.email, 'left:' + user);
+  // The books stay and end at nothing; the film on the public pages is still there.
+  assert.deepEqual((await boss.call('GET', '/api/admin/users/' + user)).data.balance, { balance: 0, held: 0, free: 0 });
+  assert.ok((await s.db.get<{ n: number }>('select count(*) n from video_ledger where user_id = ?', user))!.n > 2);
+  assert.deepEqual((await boss.call('GET', '/api/works')).data.works.map((w: any) => w.id), [shown]);
+  // Coming back with the same address is a new start, with nothing of the old account.
+  await s.signIn('a@dev.local');
+  const again = (await s.call('GET', '/api/me')).data;
+  assert.notEqual(again.user.id, user);
+  assert.equal(again.balance.balance, 0);
+});
+
+test('one address or one person can only do so much in a stretch of time, and the people who run the service set how much', async () => {
+  const { allow, LIMITS } = await import('./limits.ts');
+  let clock = Date.parse('2026-12-27T00:00:00Z');
+  const s = setup({}, { admins: ['boss@dev.local'], now: () => new Date(clock) });
+  // The count is per name and per person, and starts again when the stretch is over.
+  for (let i = 0; i < LIMITS.signin!.max; i++) assert.equal(await allow(s.db, 'signin', '1.2.3.4', new Date(clock)), true);
+  assert.equal(await allow(s.db, 'signin', '1.2.3.4', new Date(clock)), false);
+  assert.equal(await allow(s.db, 'signin', '5.6.7.8', new Date(clock)), true);
+  assert.equal(await allow(s.db, 'signin', '1.2.3.4', new Date(clock + LIMITS.signin!.seconds * 1000)), true);
+
+  await s.signIn('boss@dev.local');
+  assert.equal((await s.call('POST', '/api/admin/prices/limits', { name: 'projects', max: 0 })).data.error, 'bad_amount');
+  assert.equal((await s.call('POST', '/api/admin/prices/limits', { name: 'nothing', max: 3 })).data.error, 'bad_request');
+  await s.call('POST', '/api/admin/prices/limits', { name: 'projects', max: 2 });
+  assert.deepEqual((await s.call('GET', '/api/admin/settings')).data.limits.find((l: any) => l.name === 'projects'), { name: 'projects', own: 20, seconds: 3600, max: 2, set: true });
+  const u = setup();
+  Object.assign(u.deps, s.deps);
+  await u.call('POST', '/api/session', { email: 'a@dev.local' });
+  assert.equal((await u.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).status, 200);
+  assert.equal((await u.call('POST', '/api/projects', { idea: 'a dog learns to swim', seconds: 20 })).status, 200);
+  const third = await u.call('POST', '/api/projects', { idea: 'a bird builds a nest', seconds: 20 });
+  assert.deepEqual([third.status, third.data.error], [429, 'slow_down']);
+  clock += 3600_000;
+  assert.equal((await u.call('POST', '/api/projects', { idea: 'a bird builds a nest', seconds: 20 })).status, 200);
+});
+
+test('getting ready for a new version: nothing new starts, what waits and runs is finished, and the count of open jobs says when it is safe', async () => {
+  const s = setup({ polls: 2 }, { admins: ['boss@dev.local'] });
+  await s.signIn('a@dev.local', 100);
+  const boss = setup();
+  Object.assign(boss.deps, s.deps);
+  await boss.call('POST', '/api/session', { email: 'boss@dev.local' });
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  await s.call('POST', `/api/projects/${id}/run-step`, { step: 'script' });
+  const on = (await boss.call('POST', '/api/admin/site', { drain: true })).data;
+  assert.deepEqual([on.drain, on.open], [true, 1]);
+  assert.equal((await s.call('GET', '/api/config')).data.drain, true);
+  // What was taken on before is finished.
+  await s.work();
+  assert.equal((await boss.call('GET', '/api/admin/site')).data.open, 0);
+  await s.call('POST', `/api/projects/${id}/confirm-step`, { step: 'script' });
+  // Nothing new: the step says so and takes no money.
+  const v = (await s.call('GET', '/api/projects/' + id)).data;
+  const next = await s.call('POST', `/api/projects/${id}/run-step`, { step: v.stage.step });
+  assert.deepEqual([next.status, next.data.error], [503, 'draining']);
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.balance.held, 0);
+  await boss.call('POST', '/api/admin/site', { drain: false });
+  assert.ok((await s.call('POST', `/api/projects/${id}/run-step`, { step: v.stage.step })).data.started > 0);
+});
+
+test('a film carries its lines and captions as subtitles unless the project says no, and the copy of a project keeps that choice', async () => {
+  const { ffmpegGraph } = await import('./comfy-compose.ts');
+  const clips = [{ name: 'a.mp4', lines: ['Hello.', 'Bye.'], caption: 'Morning' }, { name: 'b.mp4', lines: [], caption: '' }];
+  const size = { width: 832, height: 480 };
+  const withText = JSON.parse(String(ffmpegGraph(clips, null, size, true).save!.inputs.plan));
+  assert.deepEqual(withText.cuts, [{ file: 'a.mp4', fade: false, lines: ['Hello.', 'Bye.'], caption: 'Morning' }, { file: 'b.mp4', fade: false }]);
+  assert.equal(withText.subtitles, true);
+  const plain = JSON.parse(String(ffmpegGraph(clips, null, size).save!.inputs.plan));
+  assert.deepEqual([plain.cuts, plain.subtitles], [[{ file: 'a.mp4', fade: false }, { file: 'b.mp4', fade: false }], undefined]);
+
+  const s = setup();
+  await s.signIn('a@dev.local', 100);
+  const id = (await s.call('POST', '/api/projects', { idea: 'a cat learns to fly', seconds: 20 })).data.id;
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.project.subtitles, true);
+  assert.deepEqual((await s.call('POST', `/api/projects/${id}/subtitles`, { on: false })).data, { subtitles: false });
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.project.subtitles, false);
+  const copy = (await s.call('POST', `/api/projects/${id}/copy`, {})).data.id;
+  assert.equal((await s.call('GET', '/api/projects/' + copy)).data.project.subtitles, false);
+  await s.call('POST', `/api/projects/${id}/subtitles`, { on: true });
+  assert.equal((await s.call('GET', '/api/projects/' + id)).data.project.subtitles, true);
+});

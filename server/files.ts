@@ -17,5 +17,8 @@ export function localFiles(db: Db, now: () => Date = () => new Date()): Files {
       if (!f) return null;
       return { mime: f.mime, bytes: f.encoding === 'base64' ? Uint8Array.from(atob(f.body), (c) => c.charCodeAt(0)) : new TextEncoder().encode(f.body) };
     },
+    async remove(file: string) {
+      await db.run('delete from video_files where id = ?', file.split('/').pop() ?? '');
+    },
   };
 }

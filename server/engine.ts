@@ -18,6 +18,8 @@ export interface Files {
   put(file: MadeFile): Promise<string>;
   /** The stored file behind an address put() returned. Models that take reference pictures read them through this. */
   get(file: string): Promise<{ mime: string; bytes: Uint8Array } | null>;
+  /** Takes a stored file away for good. A name this store did not give out is left alone. */
+  remove?(file: string): Promise<void>;
 }
 
 export interface Env {
@@ -74,7 +76,7 @@ interface JobRow { id: string; node_id: string; user_id: string; adapter: string
 
 export const ASPECTS = ['16:9', '9:16', '1:1'];
 /** A project with the quality it is made in: 'hd' when it has a row in video_quality, else nothing. */
-const PROJECT_ROW = 'select p.*, (select q.quality from video_quality q where q.project_id = p.id) as quality from video_projects p where p.id = ?';
+const PROJECT_ROW = 'select p.*, (select q.quality from video_quality q where q.project_id = p.id) as quality, (select 1 from video_no_subtitles s where s.project_id = p.id) as plain from video_projects p where p.id = ?';
 /** How many times the standard price a second of video in the larger picture costs, unless the admin pages say otherwise. */
 export const HD_TIMES = 2;
 const at = (env: Env) => (env.now?.() ?? new Date()).toISOString();
@@ -243,9 +245,21 @@ const OWN = '_own';
 /** The print of a version that is the user's own picture as it came: no change of words makes it out of date. */
 const AS_IT_IS = '*';
 
+/** Whether the people who run the service are about to put out a new version: no new work is started then. */
+export async function draining(db: Db): Promise<boolean> {
+  return (await db.get<{ value: string }>('select value from video_settings where key = ?', 'site.drain'))?.value === '1';
+}
+
+/** Jobs that are waiting or with a model right now. A new version can go out when this is 0. */
+export async function openJobs(db: Db): Promise<number> {
+  return (await db.get<{ n: number }>(`select count(*) n from video_jobs where status in ('queued', 'running')`))?.n ?? 0;
+}
+
 /** Make a node, or make it again. `note` is what the user wants different this time. */
 export async function runNode(env: Env, user: string, nodeId: string, note = '', quiet = false): Promise<{ cost: number }> {
   const { node, project } = await nodeOf(env, user, nodeId);
+  // Before a new version of the service goes out nothing new is taken on: what is running finishes, the rest waits for the new version.
+  if (await draining(env.db)) throw new Problem('draining', 503);
   if (!RUNNABLE.includes(node.status)) throw new Problem(node.status === 'waiting' ? 'not_ready' : 'busy', 409);
   const { ask, uses, ready, cost, print } = await prepare(env, node, project, note.slice(0, 500));
   uses[PRINT] = print;
@@ -312,10 +326,55 @@ async function reconcile(env: Env, project: string, script: Script) {
 }
 
 /** Takes a node away with everything kept about it. Credits set aside for work still open go back. */
+/**
+ * A person deletes their account here. Everything they made goes, with its files: films, pictures, words,
+ * the profile. A film the people who run the service show on the public pages stays, as the terms say.
+ * The books stay too (what was paid and spent is a record the law asks for), under an address that names nobody,
+ * and what was left of the balance is taken out: it is not paid back.
+ */
+export async function leave(env: Env, user: string): Promise<void> {
+  const open = await env.db.get(`select 1 x from video_jobs where user_id = ? and status in ('queued', 'running')`, user);
+  if (open) throw new Problem('busy', 409);
+  const shown = new Set((await env.db.all<{ id: string }>(`select p.id from video_projects p join video_works w on w.project_id = p.id where p.user_id = ? and w.state = 'shown'`, user)).map((r) => r.id));
+  const projects = (await env.db.all<{ id: string }>('select id from video_projects where user_id = ?', user)).map((r) => r.id).filter((p) => !shown.has(p));
+  // A file is only taken away when nothing that stays points to it.
+  const kept = new Set<string>();
+  for (const p of shown) {
+    for (const r of await env.db.all<{ file: string | null }>('select v.file from video_versions v join video_nodes n on n.id = v.node_id where n.project_id = ?', p)) if (r.file) kept.add(r.file);
+    for (const r of await env.db.all<{ file: string }>('select o.file from video_own o join video_nodes n on n.id = o.node_id where n.project_id = ?', p)) kept.add(r.file);
+  }
+  const files = new Set<string>();
+  for (const p of projects) {
+    for (const r of await env.db.all<{ file: string | null }>('select v.file from video_versions v join video_nodes n on n.id = v.node_id where n.project_id = ?', p)) if (r.file) files.add(r.file);
+    for (const r of await env.db.all<{ file: string }>('select o.file from video_own o join video_nodes n on n.id = o.node_id where n.project_id = ?', p)) files.add(r.file);
+    await dropProject(env, p);
+  }
+  const avatar = (await env.db.get<{ avatar: string | null }>('select avatar from video_profiles where user_id = ?', user))?.avatar;
+  if (avatar?.startsWith('/api/files/')) files.add(avatar);
+  for (const f of files) if (!kept.has(f)) await env.files.remove?.(f);
+  await env.db.run('delete from video_profiles where user_id = ?', user);
+  await env.db.run('delete from video_sessions where user_id = ?', user);
+  await env.db.run('delete from video_agreed where user_id = ?', user);
+  // Why an account was stopped stays on record; the words that were stopped do not.
+  await env.db.run(`update video_blocks set excerpt = '', project_id = null where user_id = ?`, user);
+  const left = (await balanceOf(env.db, user)).free;
+  if (left > 0) await adjust(env.db, user, -left, 'account deleted', at(env));
+  await env.db.run(`update video_users set email = ?, name = '' where id = ?`, 'left:' + user, user);
+  await env.db.run('insert into video_left (user_id, at) values (?, ?) on conflict(user_id) do update set at = excluded.at', user, at(env));
+}
+
+/** Whether the film of a project carries its lines and captions as subtitles. It counts from the next time the film is made. */
+export async function subtitles(env: Env, user: string, projectId: string, on: boolean): Promise<{ subtitles: boolean }> {
+  await projectOf(env, user, projectId);
+  if (on) await env.db.run('delete from video_no_subtitles where project_id = ?', projectId);
+  else await env.db.run('insert into video_no_subtitles (project_id) values (?) on conflict(project_id) do nothing', projectId);
+  return { subtitles: on };
+}
+
 /** Takes a whole project away. Only for a copy that could not be finished. */
 async function dropProject(env: Env, project: string) {
   for (const n of await nodesOf(env, project)) await drop(env, n);
-  for (const table of ['video_messages', 'video_pilot', 'video_works', 'video_quality']) await env.db.run(`delete from ${table} where project_id = ?`, project);
+  for (const table of ['video_messages', 'video_pilot', 'video_works', 'video_quality', 'video_no_subtitles']) await env.db.run(`delete from ${table} where project_id = ?`, project);
   await env.db.run('delete from video_projects where id = ?', project);
 }
 
@@ -952,7 +1011,7 @@ export async function view(env: Env, user: string, projectId: string) {
   const work = (await env.db.get<{ state: string }>('select state from video_works where project_id = ?', projectId))?.state === 'shown' ? 'shown' : null;
   // Kinds of work whose server cannot be reached right now: their jobs wait in the queue.
   const down = (await env.db.all<{ key: string }>(`select key from video_settings where key like 'down.%'`)).map((r) => r.key.slice(5));
-  return { down, work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds, quality: project.quality === 'hd' ? 'hd' : 'sd' }, nodes: out, stage, messages, balance, advice };
+  return { down, work, auto, refresh, project: { id: project.id, title: project.title, idea: project.idea, style: project.style, aspect: project.aspect, seconds: project.seconds, quality: project.quality === 'hd' ? 'hd' : 'sd', subtitles: !project.plain }, nodes: out, stage, messages, balance, advice };
 }
 
 export async function versionsOf(env: Env, user: string, nodeId: string) {
@@ -1358,6 +1417,7 @@ export async function copyProject(env: Env, user: string, projectId: string, inp
   const project = id();
   await env.db.run('insert into video_projects (id, user_id, title, idea, style, aspect, seconds, created_at) values (?, ?, ?, ?, ?, ?, ?, ?)', project, user, title, from.idea, from.style, from.aspect, from.seconds, at(env));
   if (from.quality === 'hd') await env.db.run(`insert into video_quality (project_id, quality) values (?, 'hd')`, project);
+  if (from.plain) await env.db.run('insert into video_no_subtitles (project_id) values (?)', project);
   try {
     const nodes = (await nodesOf(env, projectId)).filter((n) => !setting || (!isFree(n) && SETTING_STEPS.includes(n.step)));
     const nodeId = new Map(nodes.map((n) => [n.id, id()]));

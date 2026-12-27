@@ -4,7 +4,8 @@
 
 import { CAPABILITIES, type Ask, type Capability } from './adapters.ts';
 import type { Deps } from './app.ts';
-import { HD_TIMES, PER_SECOND, Problem, cancelJob, hdTimes, retryJob, viewAny } from './engine.ts';
+import { HD_TIMES, PER_SECOND, Problem, cancelJob, draining, hdTimes, openJobs, retryJob, viewAny } from './engine.ts';
+import { LIMITS, LIMIT_MOST, limitOf } from './limits.ts';
 import { TOPUP_MAX, TOPUP_MIN } from './stripe.ts';
 import { adjust, balanceOf } from './ledger.ts';
 import { CAPABILITY } from './steps.ts';
@@ -55,10 +56,10 @@ export async function topupsOf(db: Deps['db']): Promise<number[]> {
 }
 
 /** The notice shown to everyone (per language; empty = none) and whether making things is paused. */
-export async function siteOf(db: Deps['db']): Promise<{ notice: Record<string, string>; maintenance: boolean }> {
+export async function siteOf(db: Deps['db']): Promise<{ notice: Record<string, string>; maintenance: boolean; drain: boolean }> {
   const rows = await db.all<{ key: string; value: string }>(`select key, value from video_settings where key like 'site.%'`);
   const set = new Map(rows.map((r) => [r.key, r.value]));
-  return { notice: Object.fromEntries(SITE_LANGS.map((l) => [l, set.get('site.notice.' + l) ?? ''])), maintenance: set.get('site.maintenance') === '1' };
+  return { notice: Object.fromEntries(SITE_LANGS.map((l) => [l, set.get('site.notice.' + l) ?? ''])), maintenance: set.get('site.maintenance') === '1', drain: set.get('site.drain') === '1' };
 }
 
 /** The three kinds of people who run the service. `super` is named in the configuration; the others are added by a super. */
@@ -266,7 +267,7 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
   }
 
   // What every visitor is told at the top of the pages, and whether making things is paused.
-  if (get && path === 'site') return siteOf(db);
+  if (get && path === 'site') return { ...(await siteOf(db)), open: await openJobs(db) };
   if (post && path === 'site') {
     const put = async (key: string, value: string) => (value ? db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', key, value) : db.run('delete from video_settings where key = ?', key));
     if (body.notice !== undefined) {
@@ -281,7 +282,12 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
       if (typeof body.maintenance !== 'boolean') throw new Problem('bad_request');
       await put('site.maintenance', body.maintenance ? '1' : '');
     }
-    return siteOf(db);
+    // Getting ready for a new version: nothing new is started, what is running finishes.
+    if (body.drain !== undefined) {
+      if (typeof body.drain !== 'boolean') throw new Problem('bad_request');
+      await put('site.drain', body.drain ? '1' : '');
+    }
+    return { ...(await siteOf(db)), open: await openJobs(db) };
   }
 
   if (get && path === 'settings') {
@@ -291,10 +297,20 @@ export async function admin(deps: Deps, who: { email: string; level: Level }, me
       prices: Object.keys(CAPABILITY).map((kind) => ({ kind, capability: CAPABILITY[kind], perSecond: PER_SECOND.includes(kind), own: ownPrice(deps, kind), set: set.has('price.' + kind) ? Number(set.get('price.' + kind)) : null })),
       models: CAPABILITIES.map((c) => ({ capability: c, absent: !!deps.absent?.includes(c), current: deps.adapters[c].name, choices: Object.keys(deps.choices?.[c] ?? {}), chosen: Object.entries(deps.choices?.[c] ?? {}).find(([, a]) => a === deps.adapters[c])?.[0] ?? null })),
       topups: { amounts: await topupsOf(db), own: TOPUPS, min: TOPUP_MIN, max: TOPUP_MAX },
+      limits: await Promise.all(Object.keys(LIMITS).map(async (name) => ({ name, own: LIMITS[name]!.max, seconds: LIMITS[name]!.seconds, max: (await limitOf(db, name)).max, set: set.has('limit.' + name) }))),
       backup: JSON.parse((set.get('backup.last') as string | undefined) ?? 'null'),
       hd: { offered: !!deps.adapters.video.hd, times: await hdTimes(deps), own: HD_TIMES, set: set.has('price.hd_times') },
       spend: deps.spend ? { limit: deps.spend.limit, spent: await deps.spend.spent() } : null,
     };
+  }
+  if (post && path === 'prices/limits') {
+    const name = String(body.name ?? '');
+    if (!LIMITS[name]) throw new Problem('bad_request');
+    if (body.max === null) { await db.run('delete from video_settings where key = ?', 'limit.' + name); return { ok: true }; }
+    const max = Number(body.max);
+    if (!Number.isInteger(max) || max < 1 || max > LIMIT_MOST) throw new Problem('bad_amount');
+    await db.run('insert into video_settings (key, value) values (?, ?) on conflict(key) do update set value = excluded.value', 'limit.' + name, String(max));
+    return { ok: true };
   }
   if (post && path === 'prices/topups') {
     if (body.amounts === null) { await db.run('delete from video_settings where key = ?', 'topup.amounts'); return { ok: true }; }

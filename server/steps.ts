@@ -113,7 +113,7 @@ export const CAPABILITY: Record<string, Capability> = {
   free_image: 'image', free_video: 'video',
 };
 
-export interface Project { idea: string; style: string; aspect: string; seconds: number; quality?: string | null }
+export interface Project { idea: string; style: string; aspect: string; seconds: number; quality?: string | null; plain?: number | null }
 /** The current picture or clip of a needed node, by that node's key. */
 export type Upstream = Map<string, { file: string | null }>;
 
@@ -191,8 +191,8 @@ export function buildAsk(key: string, kind: string, project: Project, script: Sc
     return { ...base, seconds, prompt: `Background music for a ${seconds} second film: ${project.idea}. ${style}${extra}`, refs: [] };
   }
   if (kind === 'final') {
-    const cuts = script.shots.map((k) => ({ shot: k.id, seconds: k.seconds, file: up.get(`shot:${k.id}:video`)?.file ?? null, caption: k.caption, ...(k.cut === 'fade' ? { fade: true } : {}), ...(BLENDS.includes(k.cut ?? '') ? { how: k.cut } : {}) }));
-    return { ...base, prompt: 'Join the shots in order, lay the music under them.', refs: [], input: { cuts, music: up.get('music')?.file ?? null } };
+    const cuts = script.shots.map((k) => ({ shot: k.id, seconds: k.seconds, file: up.get(`shot:${k.id}:video`)?.file ?? null, caption: k.caption, lines: k.lines.map((l) => l.text), ...(k.cut === 'fade' ? { fade: true } : {}), ...(BLENDS.includes(k.cut ?? '') ? { how: k.cut } : {}) }));
+    return { ...base, prompt: 'Join the shots in order, lay the music under them.', refs: [], input: { cuts, music: up.get('music')?.file ?? null, subtitles: !project.plain } };
   }
   throw new Error('unknown node ' + key);
 }

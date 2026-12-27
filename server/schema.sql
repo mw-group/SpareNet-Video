@@ -183,6 +183,11 @@ create table if not exists video_quality (
   quality text not null
 );
 
+-- Projects whose film is made without subtitles. A project without a row gets its lines and captions burnt in.
+create table if not exists video_no_subtitles (
+  project_id text primary key references video_projects(id)
+);
+
 create table if not exists video_pilot (
   project_id text primary key references video_projects(id)
 );
@@ -276,5 +281,18 @@ create table if not exists video_agreed (
 -- Which steps of migrate.ts this database has had. Changes to existing tables are made there, not here.
 create table if not exists video_migrations (
   id text primary key,
+  at text not null
+);
+
+-- How often something was done in the current stretch of time (see limits.ts). key = "<what>:<who>".
+create table if not exists video_rate (
+  key text primary key,
+  window integer not null,
+  n integer not null
+);
+
+-- Accounts whose owner deleted them here: what they made is gone, the account's books stay without a name.
+create table if not exists video_left (
+  user_id text primary key,
   at text not null
 );

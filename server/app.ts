@@ -7,7 +7,8 @@ import { admin, levelOf, sees, siteOf, topupsOf } from './admin.ts';
 import { blueprint, works } from './works.ts';
 import type { Adapter, Capability } from './adapters.ts';
 import { credits, library } from './library.ts';
-import { ASPECTS, Problem, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, checkText, checkUpload, type Env } from './engine.ts';
+import { ASPECTS, Problem, subtitles, autopilot, copyProject, retakes, addFree, copyNode, editFree, editScript, givePicture, linkRef, placeExtra, removeNode, chat, ownPicture, refresh, settlePlan, confirmNode, confirmStep, createProject, estimate, listProjects, placeNodes, runNode, runStep, useVersion, versionsOf, view, writeScript, checkText, checkUpload, leave, type Env } from './engine.ts';
+import { allow } from './limits.ts';
 import { isSuspended } from './guard.ts';
 import { balanceOf, topUp } from './ledger.ts';
 import { STEPS } from './steps.ts';
@@ -94,6 +95,8 @@ async function signIn(db: Db, who: User, by: string, now: Date, secure: boolean)
   // An address is unique here. If another row holds it (a development sign-in, or an account that gave the address up), that row steps aside.
   await db.run("update video_users set email = id || ':' || email where email = ? and id <> ?", who.email, who.id);
   await db.run('insert into video_users (id, email, name, created_at) values (?, ?, ?, ?) on conflict(id) do update set email = excluded.email, name = excluded.name', who.id, who.email, who.name, now.toISOString());
+  // Someone who deleted their account here and comes back starts as new (a stop by the content check stays in force).
+  await db.run('delete from video_left where user_id = ?', who.id);
   await db.run('insert into video_profiles (user_id, seen_at, seen_by, updated_at) values (?, ?, ?, ?) on conflict(user_id) do update set seen_at = excluded.seen_at, seen_by = excluded.seen_by', who.id, now.toISOString(), by, now.toISOString());
   const token = crypto.randomUUID() + crypto.randomUUID();
   await db.run('insert into video_sessions (token, user_id, expires_at) values (?, ?, ?)', token, who.id, new Date(now.getTime() + SESSION_DAYS * 86400_000).toISOString());
@@ -150,6 +153,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   if (post && path === '/api/stripe/hook') return deps.stripe ? stripeHook(deps.stripe, db, req, now) : json({ error: 'not_found' }, 404);
 
   if (post && path === '/api/session') {
+    // Many tries from one address in a short time are turned away, right or wrong.
+    const from = req.headers.get('cf-connecting-ip');
+    if (from && !(await allow(db, 'signin', from, now))) throw new Problem('slow_down', 429);
     const b = await body();
     if (deps.devLogin && typeof b.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(b.email)) {
       const email = b.email.toLowerCase();
@@ -204,6 +210,15 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
 
   // What a person shows and tells about themselves here. It is this service's own: the shared account is not touched.
+  // A person deletes their account: only with their own address typed out, and never for the people who run the service.
+  if (post && path === '/api/leave') {
+    if (level) throw new Problem('admin_manages', 403);
+    const b = await body();
+    if (typeof b.confirm !== 'string' || b.confirm.trim().toLowerCase() !== user.email.toLowerCase()) throw new Problem('bad_confirm');
+    await leave(deps, user.id);
+    return json({ ok: true }, 200, { 'set-cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
+  }
+
   if (post && path === '/api/profile') {
     const b = await body();
     const old = await db.get<Record<string, string | null>>('select name, avatar, bio, country, city, role, use, level from video_profiles where user_id = ?', user.id);
@@ -275,6 +290,12 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   // While the service is paused for maintenance, people can look at what they have; nothing new is started.
   if (!get && (await siteOf(db)).maintenance) throw new Problem('maintenance', 503);
 
+  // One person starts only so much in a stretch of time: a script gone wild, or an account used by a program, is slowed down.
+  if (post) {
+    const what = path === '/api/projects' ? 'projects' : /\/(run|run-step|refresh|auto|chat|retakes)$/.test(path) ? 'runs' : /\/(own|give)$/.test(path) ? 'uploads' : null;
+    if (what && !(await allow(db, what, user.id, now))) throw new Problem('slow_down', 429);
+  }
+
   // Whatever a user writes for a film is checked before anything is done with it.
   if (post && deps.guard && (m = path.match(/^\/api\/(projects|nodes)(?:\/([0-9a-f-]{36}))?/))) {
     const words = wordsOf(await body());
@@ -307,6 +328,9 @@ async function route(req: Request, deps: Deps): Promise<Response> {
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/auto$/))) {
     return json(await autopilot(deps, user.id, m[1], (await body()).stop === true));
+  }
+  if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/subtitles$/))) {
+    return json(await subtitles(deps, user.id, m[1], (await body()).on !== false));
   }
   if (post && (m = path.match(/^\/api\/projects\/([0-9a-f-]{36})\/copy$/))) {
     return json(await copyProject(deps, user.id, m[1], await body()));
