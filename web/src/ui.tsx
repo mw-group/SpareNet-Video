@@ -1,8 +1,19 @@
 // Shared interface parts. No browser-native confirm or alert is used anywhere.
 
 import { X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+
+/** Narrower than this is a phone held upright: the same line as the `md` step of the styles. */
+const PHONE = '(max-width: 767px)';
+
+/** True on a screen as narrow as a phone; follows the window when it is resized or turned. */
+export function usePhone(): boolean {
+  return useSyncExternalStore(
+    (changed) => { const m = window.matchMedia(PHONE); m.addEventListener('change', changed); return () => m.removeEventListener('change', changed); },
+    () => window.matchMedia(PHONE).matches,
+  );
+}
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');

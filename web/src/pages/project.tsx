@@ -7,7 +7,7 @@ import { ApiError, PICTURE_KINDS, api, money, type Finding, type Message, type N
 import { useT, type Key } from '../i18n';
 import { errorText } from '../main';
 import { Link } from '../router';
-import { Button, Leaving, Modal, Pill, cx, inputClass, type Tone } from '../ui';
+import { Button, Leaving, Modal, Pill, cx, inputClass, usePhone, type Tone } from '../ui';
 import { Canvas } from './canvas';
 import { CopyModal } from './copy';
 import { AfterFilm, FilmAdvice, GuideSwitch, ShotCoach, StepGuide } from './coach';
@@ -22,7 +22,10 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
   const [error, setError] = useState('');
   const [history, setHistory] = useState<Node | null>(null);
   // Canvas or list: the same nodes and the same actions, shown two ways. The choice is remembered on this device.
-  const [mode, setMode] = useState<'canvas' | 'list'>(() => (localStorage.getItem('video.view') === 'list' ? 'list' : 'canvas'));
+  // The canvas needs a wide screen and a pointer: a phone gets the list of steps, where everything can be looked at, played and confirmed.
+  const phone = usePhone();
+  const [chosen, setMode] = useState<'canvas' | 'list'>(() => (localStorage.getItem('video.view') === 'list' ? 'list' : 'canvas'));
+  const mode = phone ? 'list' : chosen;
   const [picked, setPicked] = useState<string | null>(null);
   const [own, setOwn] = useState<Node | null>(null);
   const [editing, setEditing] = useState(false);
@@ -64,10 +67,10 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
   const busyNow = view.nodes.filter((n) => n.status === 'queued' || n.status === 'running').length;
 
   return (
-    <div className="flex h-full">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center gap-4 border-b border-line px-6 py-3">
-          <div className="min-w-0 flex-1">
+    <div className="flex h-full max-md:flex-col max-md:overflow-y-auto">
+      <div className="flex min-w-0 flex-1 flex-col max-md:flex-none">
+        <div className="flex shrink-0 items-center gap-4 border-b border-line px-6 py-3 max-md:flex-wrap max-md:gap-2 max-md:px-3">
+          <div className="min-w-0 flex-1 max-md:basis-full">
             <Link to="/projects" className="text-xs text-mute hover:text-ink">← {t('app.back')}</Link>
             <h1 className="truncate text-lg font-semibold">{view.project.title}</h1>
             <p className="truncate text-xs text-mute">{view.project.style} · {view.project.aspect}{view.project.quality === 'hd' ? ' · 720p' : ''} · {view.project.seconds}s · {view.project.idea}</p>
@@ -87,7 +90,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
           {view.work === 'shown' && <span className="flex h-8 items-center gap-1.5 rounded-full bg-ok/15 px-3 text-xs text-ok"><Share2 size={13} />{t('pub.state.shown')}</span>}
           <button type="button" title={t('copy.title')} aria-label={t('copy.title')} onClick={() => setCopying(true)} className="flex h-8 w-8 items-center justify-center rounded-full bg-soft text-dim hover:text-ink"><Copy size={14} /></button>
           <GuideSwitch />
-          <div className="flex rounded-full bg-soft p-0.5">
+          <div className="flex rounded-full bg-soft p-0.5 max-md:hidden">
             {(['canvas', 'list'] as const).map((m) => (
               <button key={m} type="button" onClick={() => choose(m)} className={cx('flex h-8 items-center gap-1.5 rounded-full px-3 text-xs', mode === m ? 'bg-pri text-pri-ink' : 'text-dim hover:text-ink')}>
                 {m === 'canvas' ? <Workflow size={14} /> : <LayoutGrid size={14} />}{t(('view.' + m) as Key)}
@@ -101,12 +104,12 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
             <Canvas projectId={id} nodes={view.nodes} picked={picked} pick={setPicked} act={act} own={setOwn} history={setHistory} reload={load} edit={() => setEditing(true)} />
             {pickedNode && <Leaving>{(leave) => (
               <div ref={leave} className="side-in absolute top-3 right-3 bottom-3 w-[340px] overflow-y-auto rounded-xl shadow-2xl">
-                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} advice={view.advice} retake={retake} />
+                <NodeCard node={pickedNode} act={act} openHistory={() => setHistory(pickedNode)} close={() => setPicked(null)} own={() => setOwn(pickedNode)} edit={() => setEditing(true)} script={view.nodes[0]?.kind === 'script' ? view.nodes[0] : undefined} reload={load} advice={view.advice} retake={retake} subs={{ on: view.project.subtitles !== false, set: (on) => void act(`/projects/${id}/subtitles`, { on }) }} />
               </div>
             )}</Leaving>}
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5">
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-5 max-md:flex-none max-md:overflow-visible max-md:px-3">
             {steps.map((step) => (
               <section key={step} className="mt-6">
                 <h2 className="mb-3 text-sm font-semibold text-dim">{stepName(step)}</h2>
@@ -121,7 +124,7 @@ export function ProjectPage({ id, onBalance, chat, retake }: { id: string; onBal
         )}
       </div>
 
-      <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel">
+      <aside className="flex w-[340px] shrink-0 flex-col border-l border-line bg-panel max-md:order-first max-md:max-h-[55vh] max-md:w-full max-md:border-b max-md:border-l-0">
         <Log messages={view.messages} stepName={stepName} settle={(m, what) => act(`/projects/${id}/plans/${m}/${what}`)} retry={chat ? (text) => act(`/projects/${id}/chat`, { text }) : undefined} />
         {!!view.down?.length && <p role="status" className="border-t border-line bg-warn/10 px-3 py-2 text-xs text-ink">{t('down.waiting')}</p>}
         {view.auto.on && !busyNow && <p className="border-t border-line bg-pri-s px-3 py-2 text-xs text-dim">{t('auto.next')}</p>}
@@ -298,7 +301,7 @@ export function ScriptText({ data }: { data: any }) {
   );
 }
 
-function NodeCard({ node, act, openHistory, close, own, edit, script, reload, advice, retake }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void; script?: Node; reload?: () => Promise<void>; advice?: Finding[]; retake?: boolean }) {
+function NodeCard({ node, act, openHistory, close, own, edit, script, reload, advice, retake, subs }: { node: Node; act: (path: string, body?: unknown) => Promise<void>; openHistory: () => void; close?: () => void; own: () => void; edit: () => void; script?: Node; reload?: () => Promise<void>; advice?: Finding[]; retake?: boolean; subs?: { on: boolean; set: (on: boolean) => void } }) {
   const { t } = useT();
   const [note, setNote] = useState('');
   const busy = node.status === 'queued' || node.status === 'running';
@@ -314,6 +317,13 @@ function NodeCard({ node, act, openHistory, close, own, edit, script, reload, ad
       {node.version && (node.kind === 'script' ? <ScriptText data={node.version.data} /> : <Picture version={node.version} wide={node.kind === 'final'} />)}
       {node.version && <div className="text-xs text-mute">{t('node.version', { n: node.version.n, cost: money(node.version.cost) })}</div>}
       {node.free && <p className="text-sm whitespace-pre-wrap text-dim">{node.free.prompt}</p>}
+      {/* Only in the detail panel of the film: whether the lines and captions are put into the picture. */}
+      {subs && node.kind === 'final' && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={subs.on} onChange={(e) => subs.set(e.target.checked)} />
+          <span>{t('film.subtitles')}<span className="block text-xs text-mute">{t('film.subtitlesHint')}</span></span>
+        </label>
+      )}
       {node.kind === 'script' && advice && <FilmAdvice advice={advice} />}
       {script && reload && advice && (node.kind === 'board' || node.kind === 'shot') && <ShotCoach key={'coach:' + node.id + ':' + script.version?.id} node={node} script={script} advice={advice} retake={!!retake} done={reload} />}
       {/* In the detail panel the words of the script behind this node can be changed in place, once the script is settled. */}

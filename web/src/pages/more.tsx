@@ -14,7 +14,7 @@ import { Button, Modal, cx, inputClass } from '../ui';
 function Page({ title, count, children, side }: { title: string; count?: number; children: ReactNode; side?: ReactNode }) {
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-7xl px-6 py-8">
+      <div className="mx-auto max-w-7xl px-6 py-8 max-md:px-3 max-md:py-5">
         <div className="mb-6 flex flex-wrap items-center gap-4">
           <h1 className="text-2xl font-semibold">{title}</h1>
           {count !== undefined && count > 0 && <span className="text-sm text-mute">{count}</span>}
@@ -198,7 +198,7 @@ export function CreditsPage({ pay, reload, topups }: { pay: boolean; reload: () 
             <section>
               <h2 className="mb-3 text-lg font-semibold">{t('cr.lines')}</h2>
               {!data.lines.length ? <Empty text={t('cr.none')} /> : (
-                <div className="overflow-hidden rounded-2xl border border-line">
+                <div className="overflow-x-auto rounded-2xl border border-line">
                   <table className="w-full text-sm">
                     <thead className="bg-soft/60 text-left text-xs text-dim">
                       <tr><th className="px-4 py-2 font-medium">{t('cr.when')}</th><th className="px-4 py-2 font-medium">{t('cr.what')}</th><th className="px-4 py-2 font-medium">{t('cr.project')}</th><th className="px-4 py-2 text-right font-medium">{t('cr.amount')}</th></tr>

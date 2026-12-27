@@ -98,7 +98,7 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
   return (
     <div className="h-full overflow-y-auto scroll-smooth">
       <header className="sticky top-0 z-30 border-b border-line/60 bg-bg/80 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-[1536px] items-center gap-5 px-5">
+        <div className="mx-auto flex h-14 max-w-[1536px] items-center gap-5 px-5 max-sm:gap-3 max-sm:px-3">
           <span className="flex items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{name}</span>
           <nav className="ml-4 hidden items-center gap-5 text-sm text-dim md:flex">
             {([['works', TEXT.navWorks], ['how', TEXT.navHow], ['why', TEXT.navWhy], ['styles', TEXT.navStyles]] as const).filter(([id]) => id !== 'works' || !!works?.length).map(([id, x]) => (
@@ -107,7 +107,7 @@ export function Landing({ name, langs, enter, signed }: { name: string; langs: R
           </nav>
           <div className="flex-1" />
           {langs}
-{!signed && <button type="button" onClick={enter} className="text-sm text-dim hover:text-ink">{s(TEXT.signIn)}</button>}
+{!signed && <button type="button" onClick={enter} className="text-sm text-dim hover:text-ink max-sm:hidden">{s(TEXT.signIn)}</button>}
           <button type="button" onClick={enter} className={cx('inline-flex h-9 items-center rounded-full px-4 text-sm font-semibold text-white hover:brightness-110', GRADIENT)}>{s(signed ? TEXT.workspace : TEXT.start)}</button>
         </div>
       </header>

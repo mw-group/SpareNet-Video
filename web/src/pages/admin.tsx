@@ -254,6 +254,7 @@ interface Settings {
   hd?: { offered: boolean; times: number; own: number; set: boolean };
   topups: { amounts: number[]; own: number[]; min: number; max: number };
   backup: { at: string; tables: number; rows: number } | null;
+  limits?: { name: string; own: number; seconds: number; max: number; set: boolean }[];
   spend: SpendNow | null;
 }
 function SettingsTab() {
@@ -261,10 +262,11 @@ function SettingsTab() {
   const { data, error, again } = useLoad<Settings>('settings');
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState('');
-  if (!data) return <p className="text-sm text-err">{error}</p>;
   // What is typed for the HD price and not saved yet; null = nothing typed.
   const [hd, setHd] = useState<string | null>(null);
   const [tops, setTops] = useState<string | null>(null);
+  const [caps, setCaps] = useState<Record<string, string>>({});
+  if (!data) return <p className="text-sm text-err">{error}</p>;
   const topList = (tops ?? '').split(/[\s,]+/).filter(Boolean).map(Number);
   const topsOk = tops === '' || (topList.length > 0 && topList.length <= 8 && new Set(topList).size === topList.length && topList.every((n) => Number.isInteger(n) && n >= data.topups.min && n <= data.topups.max));
   const send = async (path: string, body: unknown) => { setProblem(''); try { await api('/admin/' + path, body); } catch (e) { setProblem(errorText(e, t, has)); } again(); };
@@ -299,6 +301,21 @@ function SettingsTab() {
         <span className="text-dim">USD</span>
         <Button size="sm" disabled={tops === null || !topsOk} onClick={() => { const v = tops; setTops(null); void send('prices/topups', { amounts: v === '' ? null : topList }); }}>{t('admin.save')}</Button>
       </div>
+      {data.limits && (
+        <>
+          <H>{t('admin.limits')}</H>
+          <p className="mb-3 text-xs text-mute">{t('admin.limitsHint')}</p>
+          <Table empty={t('admin.none')} head={[t('admin.kind'), '', t('admin.set'), '']}
+            rows={data.limits.map((l) => {
+              const now = caps[l.name] ?? (l.set ? String(l.max) : '');
+              return [
+                t(('admin.limit.' + l.name) as Key), <span key="u" className="text-xs text-mute">{t('admin.limitPer', { n: Math.round(l.seconds / 60) })} · {t('admin.limitStd', { n: l.own })}</span>,
+                <input key="i" className={cx(inputClass, 'h-8 w-24 py-1')} inputMode="numeric" value={now} placeholder={String(l.own)} aria-label={t('admin.set')} onChange={(e) => setCaps({ ...caps, [l.name]: e.target.value.replace(/\D/g, '') })} />,
+                <Button key="s" size="sm" disabled={caps[l.name] === undefined || (now !== '' && !(Number(now) >= 1))} onClick={() => { setCaps(({ [l.name]: _, ...rest }) => rest); void send('prices/limits', { name: l.name, max: now === '' ? null : Number(now) }); }}>{t('admin.save')}</Button>,
+              ];
+            })} />
+        </>
+      )}
       <H>{t('admin.backup')}</H>
       <p className="text-sm">{data.backup ? t('admin.backupLast', { at: when(data.backup.at), tables: data.backup.tables, rows: data.backup.rows }) : t('admin.backupNone')}</p>
       <H>{t('admin.spent')}</H>
@@ -430,15 +447,15 @@ const SITE_LANGS = ['ja', 'zh', 'en'] as const;
 /** The notice everyone sees at the top of the pages, and the pause for maintenance. Nothing changes before "save". */
 function Site({ writes }: { writes: boolean }) {
   const { t, has } = useT();
-  const { data, error, again } = useLoad<{ notice: Record<string, string>; maintenance: boolean }>('site');
-  const [typed, setTyped] = useState<{ notice: Record<string, string>; maintenance: boolean } | null>(null);
+  const { data, error, again } = useLoad<{ notice: Record<string, string>; maintenance: boolean; drain?: boolean; open?: number }>('site');
+  const [typed, setTyped] = useState<{ notice: Record<string, string>; maintenance: boolean; drain?: boolean } | null>(null);
   const [fault, setFault] = useState('');
   const [saved, setSaved] = useState(false);
   if (!data) return <p className="text-sm text-err">{error}</p>;
   const now = typed ?? data;
   const change = (next: Partial<typeof now>) => { setSaved(false); setTyped({ ...now, ...next }); };
   const save = async () => {
-    try { await api('/admin/site', now); setFault(''); setTyped(null); setSaved(true); } catch (e) { setFault(errorText(e, t, has)); }
+    try { await api('/admin/site', { notice: now.notice, maintenance: now.maintenance, drain: !!now.drain }); setFault(''); setTyped(null); setSaved(true); } catch (e) { setFault(errorText(e, t, has)); }
     again();
   };
   return (
@@ -455,6 +472,12 @@ function Site({ writes }: { writes: boolean }) {
         <input type="checkbox" className="mt-1" disabled={!writes} checked={now.maintenance} onChange={(e) => change({ maintenance: e.target.checked })} />
         <span>{t('admin.maintenanceOn')}<span className="mt-1 block text-xs text-mute">{t('admin.maintenanceHint')}</span></span>
       </label>
+      <H>{t('admin.drain')}</H>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" disabled={!writes} checked={!!now.drain} onChange={(e) => change({ drain: e.target.checked })} />
+        <span>{t('admin.drainOn')}<span className="mt-1 block text-xs text-mute">{t('admin.drainHint')}</span></span>
+      </label>
+      <p className="mt-3 flex items-center gap-3 text-sm">{t('admin.drainOpen', { n: data.open ?? 0 })}<Button size="sm" type="button" onClick={again}>{t('admin.again')}</Button></p>
       {writes && (
         <div className="mt-6 flex items-center gap-3">
           <Button kind="primary" type="submit" disabled={!typed}>{t('admin.save')}</Button>

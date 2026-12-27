@@ -6,7 +6,7 @@
 import { Camera, Coins, LogOut, RefreshCw, RotateCcw, Settings, UserRound } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Avatar, { genConfig, type AvatarFullConfig } from 'react-nice-avatar';
-import { api, money, type Config, type Me } from './api';
+import { ApiError, api, money, type Config, type Me } from './api';
 import { LANGS, setLang, useT, type Key } from './i18n';
 import { LangMenu } from './lang-menu';
 import { setGuide, useGuide } from './pages/coach';
@@ -114,6 +114,7 @@ function ProfileWindow({ user, close, reload }: { user: User; close: () => void;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const [saved, setSaved] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const set = (k: keyof typeof form, v: string) => { setForm((f) => ({ ...f, [k]: v })); setSaved(false); };
   const countries = useMemo(() => {
     const names = new Intl.DisplayNames([TAG[lang]], { type: 'region' });
@@ -179,7 +180,37 @@ function ProfileWindow({ user, close, reload }: { user: User; close: () => void;
         <Button onClick={close}>{t('node.close')}</Button>
         <Button kind="primary" disabled={busy || same} onClick={() => void save()}>{t('acct.save')}</Button>
       </div>
+      <div className="mt-6 border-t border-line pt-4 text-right">
+        <button type="button" className="text-xs text-mute underline-offset-2 hover:text-err hover:underline" onClick={() => setLeaving(true)}>{t('acct.leave')}</button>
+      </div>
+      {leaving && <LeaveWindow email={user.email} close={() => setLeaving(false)} done={() => { close(); reload(); }} />}
       {picking && <FaceWindow email={user.email} choose={(d) => { setDraft(d); setSaved(false); setPicking(false); }} close={() => setPicking(false)} />}
+    </Modal>
+  );
+}
+
+/** Over the profile: what deleting the account takes away, and the person's own e-mail typed once more before it happens. */
+function LeaveWindow({ email, close, done }: { email: string; close: () => void; done: () => void }) {
+  const { t, has } = useT();
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const go = async () => {
+    setBusy(true); setProblem('');
+    try { await api('/leave', { confirm: typed.trim() }); done(); }
+    catch (e) { const key = 'err.' + (e instanceof ApiError ? e.code : 'unknown'); setProblem(has(key) ? t(key) : t('err.other', { code: key.slice(4) })); setBusy(false); }
+  };
+  return (
+    <Modal title={t('acct.leave')} close={close} closeLabel={t('node.close')}>
+      <p className="text-sm text-dim">{t('acct.leaveText')}</p>
+      <label className="mt-4 block text-xs text-dim">{t('acct.leaveType', { email })}
+        <input className={cx(inputClass, 'mt-1')} type="email" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} />
+      </label>
+      <div className="mt-5 flex items-center justify-end gap-3">
+        {problem && <span role="alert" className="text-sm text-err">{problem}</span>}
+        <Button onClick={close}>{t('node.close')}</Button>
+        <Button kind="primary" className="bg-err hover:bg-err" disabled={busy || typed.trim().toLowerCase() !== email.toLowerCase()} onClick={() => void go()}>{t('acct.leaveDo')}</Button>
+      </div>
     </Modal>
   );
 }

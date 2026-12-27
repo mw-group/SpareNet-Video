@@ -93,9 +93,9 @@ export function ListPage({ config }: { config: Config }) {
       <div className="relative">
         {/* A soft glow behind the top of the page, so that it is not flat black. */}
         <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[560px] bg-[radial-gradient(60%_70%_at_50%_0%,var(--pri-s),transparent_70%)]" />
-        <div className="relative mx-auto max-w-7xl px-6 pt-12 pb-16">
+        <div className="relative mx-auto max-w-7xl px-6 pt-12 pb-16 max-md:px-3 max-md:pt-6">
           <header className="mx-auto max-w-3xl text-center">
-            <h1 className="text-4xl font-semibold tracking-tight text-balance">{t('new.headline')}</h1>
+            <h1 className="text-4xl font-semibold tracking-tight text-balance max-md:text-2xl">{t('new.headline')}</h1>
             <p className="mt-3 text-dim">{t('new.sub')}</p>
             <ol className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs text-mute">
               {config.steps.map((s, i) => (
@@ -243,7 +243,7 @@ export function ProjectsPage() {
   const shown = projects?.filter((p) => !words || p.title.toLowerCase().includes(words));
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-7xl px-6 py-8">
+      <div className="mx-auto max-w-7xl px-6 py-8 max-md:px-3 max-md:py-5">
         <div className="mb-6 flex flex-wrap items-center gap-4">
           <h1 className="text-2xl font-semibold">{t('nav.projects')}</h1>
           {!!projects?.length && <span className="text-sm text-mute">{projects.length}</span>}

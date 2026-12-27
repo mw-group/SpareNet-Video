@@ -14,7 +14,7 @@ import { CreditsPage, LibraryPage, TechniquesPage, TemplatesPage } from './pages
 import { ProjectPage } from './pages/project';
 import { LangMenu } from './lang-menu';
 import { Link, Router, match, navigate, useLocationKey, usePath } from './router';
-import { Button, Modal, cx, inputClass } from './ui';
+import { Button, Modal, cx, inputClass, usePhone } from './ui';
 
 /** What to show a person when a call fails. */
 export function errorText(e: unknown, t: T, has: (k: string) => k is Key): string {
@@ -189,6 +189,7 @@ function App() {
     <div className="flex h-full flex-col">
       {/* What the people who run the service tell everyone, and the pause for maintenance. */}
       {!me.level && config.maintenance && <p role="status" className="shrink-0 bg-warn/15 px-4 py-2 text-center text-sm text-ink">{t('site.maintenance')}</p>}
+      {!me.level && !config.maintenance && config.drain && <p role="status" className="shrink-0 bg-warn/15 px-4 py-2 text-center text-sm text-ink">{t('site.drain')}</p>}
       {!me.level && notice && <p role="status" className="shrink-0 border-b border-line bg-pri-s px-4 py-2 text-center text-sm whitespace-pre-line text-ink">{notice}</p>}
     <div className="flex min-h-0 flex-1">
       {me.suspended && <p role="alert" className="fixed inset-x-0 top-0 z-[60] bg-err px-4 py-2 text-center text-sm text-white">{t('err.suspended')}</p>}
@@ -267,17 +268,20 @@ function Side({ me, config, path, reload }: { me: Me; config: Config; path: stri
   const { t } = useT();
   const place = useLocationKey();
   const [folded, setFolded] = useState(() => localStorage.getItem('video.menu') === 'folded');
-  const small = folded;
+  // A phone has no room for the wide menu: it always gets the narrow rail, with the logo where the fold button is.
+  const phone = usePhone();
+  const small = folded || phone;
   const fold = () => setFolded((f) => { localStorage.setItem('video.menu', f ? 'open' : 'folded'); return !f; });
   const row = 'flex h-10 items-center gap-3 rounded-xl text-sm ' + (small ? 'w-10 justify-center' : 'px-3');
   const item = (to: string, icon: ReactNode, label: string, on = false) => (
     <Link key={label} to={to} title={small ? label : undefined} className={cx(row, on ? 'bg-pri-s text-ink' : 'text-dim hover:bg-soft hover:text-ink')}><span className={on ? 'text-pri' : ''}>{icon}</span>{!small && <span className="truncate">{label}</span>}</Link>
   );
   return (
-    <nav aria-label={t('nav.menu')} className={cx('flex shrink-0 flex-col gap-1 border-r border-line bg-panel py-3 transition-[width]', small ? 'w-[60px] items-center px-2.5' : 'w-56 px-3')}>
+    <nav aria-label={t('nav.menu')} className={cx('flex shrink-0 flex-col gap-1 border-r border-line bg-panel py-3 transition-[width]', small ? 'w-[60px] items-center px-2.5 max-md:w-[52px] max-md:px-1.5' : 'w-56 px-3')}>
       <div className={cx('mb-2 flex h-10 items-center', small ? 'justify-center' : 'gap-2 px-1')}>
         {!small && <Link to="/" className="flex min-w-0 flex-1 items-center gap-2 text-base font-semibold"><img src="/logo.webp" alt="" className="h-7 w-7" />{t('app.name')}{me.level && <span className="rounded-full bg-pri-s px-2 py-0.5 text-[10px] font-medium text-pri">{t('app.admin')}</span>}</Link>}
-        <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>
+        {phone && <Link to="/" aria-label={t('app.name')}><img src="/logo.webp" alt="" className="h-7 w-7" /></Link>}
+        {!phone && <button type="button" onClick={fold} title={t(folded ? 'nav.open' : 'nav.fold')} aria-label={t(folded ? 'nav.open' : 'nav.fold')} aria-expanded={!folded} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-dim hover:bg-soft hover:text-ink">{folded ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}</button>}
       </div>
       {me.level ? ADMIN_MENU.filter((x) => x.needs.every((n) => me.sees?.includes(n))).map((x) => item('/admin?tab=' + x.tab, x.icon, t(('admin.' + x.tab) as Key), path === '/admin' && (new URLSearchParams(place.split('?')[1] ?? '').get('tab') ?? 'overview') === x.tab)) : <>
       {item('/new', <Plus size={17} />, t('nav.new'), path === '/new')}
